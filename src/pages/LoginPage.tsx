@@ -23,7 +23,7 @@ import {
   X,
   Pencil,
 } from 'lucide-react';
-import { UserProfile, ActivePage, Order, OrderItem, OrderStatus, Product, ShippingBatch, WalletTransaction } from '../types';
+import { UserProfile, ActivePage, BonusCardGroupChoice, Order, OrderItem, OrderStatus, Product, ShippingBatch, WalletTransaction } from '../types';
 import { MOCK_USERS } from '../data/mockData';
 import { PageHeader } from '../components/PageHeader';
 import { supabase } from '../lib/supabase';
@@ -31,7 +31,7 @@ import { canChooseRefundForOrder, getCampaignSecondPaymentAmount, getOrderGroupS
 import { formatTaipeiDateTime } from '../utils/dateUtils';
 import { deleteImageFromR2, prepareImageUpload, uploadImageToR2 } from '../utils/imageUpload';
 import { getProductThumbnailUrl } from '../utils/productImages';
-import { BonusCardChoice, BonusCardMode, formatBonusCardChoice, getBonusCardChoice } from '../utils/bonusCards';
+import { BonusCardChoice, BonusCardMode, formatBonusCardChoice, getBonusCardChoice, getBonusCardGroups } from '../utils/bonusCards';
 
 interface LoginPageProps {
   currentUser: UserProfile;
@@ -42,7 +42,7 @@ interface LoginPageProps {
   walletBalance: number;
   onChooseCancellationResolution: (orderId: string, resolution: 'store_credit' | 'refund_contact') => Promise<boolean>;
   onChooseCancelledItemResolution: (orderId: string, requestId: string, resolution: 'store_credit' | 'refund_contact') => Promise<boolean>;
-  onUpdateOrderPreferences: (orderId: string, notes: string, bonusChoice?: BonusCardChoice, randomChoices?: Array<{ itemIndex: number; choice: 'open' | 'sealed'; preferenceOrder: string[]; tryFullSet: boolean }>) => Promise<true | string>;
+  onUpdateOrderPreferences: (orderId: string, notes: string, bonusChoice?: BonusCardChoice, randomChoices?: Array<{ itemIndex: number; choice: 'open' | 'sealed'; preferenceOrder: string[]; tryFullSet: boolean }>, bonusGroupChoices?: Record<string, BonusCardGroupChoice>) => Promise<true | string>;
   onSetUser: (user: UserProfile) => void;
   onNavigate: (page: ActivePage) => void;
   isPasswordRecovery: boolean;
@@ -213,6 +213,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [draftBonusMode, setDraftBonusMode] = useState<BonusCardMode>('preference');
   const [draftBonusOrder, setDraftBonusOrder] = useState<string[]>([]);
   const [draftBonusNotes, setDraftBonusNotes] = useState('');
+  const [draftBonusGroupChoices, setDraftBonusGroupChoices] = useState<Record<string, BonusCardGroupChoice>>({});
   const [isSavingOrderNotes, setIsSavingOrderNotes] = useState(false);
   const [orderNotesMessage, setOrderNotesMessage] = useState('');
   const [resolvingOrderId, setResolvingOrderId] = useState('');
@@ -1200,9 +1201,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               {filteredHistoryOrders.map(order => {
                 const orderCampaignGroups = groupOrderItemsByCampaign(order.items, order.campaign);
                 const bonusChoice = getBonusCardChoice(order);
-                const bonusMembers = products.find(product => product.artist === order.items[0]?.artist && product.campaign === (order.items[0]?.campaign || order.campaign) && product.bonusCardMembers?.length)?.bonusCardMembers || ['娜', '定', '桃', '紗', '效', '南', '多', '彩', '瑜'];
-                const hasBonusCardChoice = Boolean(order.bonusCardPreference || order.bonusCardMode || order.bonusCardEntitledQuantity != null || order.bonusCardMemberOrder?.length || order.pobPreference || order.items.some(item => item.pobPreference?.trim()));
-                const hasBonusCardConfig = products.some(product => product.artist === order.items[0]?.artist && product.campaign === (order.items[0]?.campaign || order.campaign) && (product.bonusCardTriggerMode ? product.bonusCardTriggerMode !== 'none' : (product.bonusCardThreshold || 0) > 0));
+                const orderArtist = order.items[0]?.artist || '';
+                const orderCampaign = order.items[0]?.campaign || order.campaign || '';
+                const bonusGroups = getBonusCardGroups(products, orderArtist, orderCampaign);
+                const hasBonusCardChoice = Boolean(order.bonusCardGroupChoices && Object.keys(order.bonusCardGroupChoices).length || order.bonusCardPreference || order.bonusCardMode || order.bonusCardEntitledQuantity != null || order.bonusCardMemberOrder?.length || order.pobPreference || order.items.some(item => item.pobPreference?.trim()));
+                const hasBonusCardConfig = bonusGroups.length > 0;
                 const campaignStatuses = orderCampaignGroups.map(group =>
                   getOrderCampaignStatus(order, group.artist, group.campaign, batches),
                 );
@@ -1210,7 +1213,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 const canEditOrderNotes = !order.cancellationStatus || order.cancellationStatus === 'none'
                   ? editableBeforeOrderedStatuses.includes(order.orderStatus) && campaignStatuses.every(status => editableBeforeOrderedStatuses.includes(status))
                   : false;
-                const bonusAllocationLocked = order.items.some(item => products.some(product => product.id === item.productId && product.bonusCardAllocation?.lockedAt));
+                const bonusAllocationLocked = order.items.some(item => products.some(product => product.id === item.productId && (product.bonusCardAllocation?.lockedAt || product.bonusCardGroups?.some(group => Boolean(group.allocation?.lockedAt)))));
                 const randomAllocationLockedItems = new Set(order.items.flatMap((item, itemIndex) => products.some(product => product.id === item.productId && product.randomAllocationLockedAt) ? [itemIndex] : []));
                 const isBeforePaymentVerification = campaignStatuses.every(status =>
                   status === 'order_created' || status === 'pending_payment',
@@ -1255,6 +1258,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                               setDraftBonusMode(bonusChoice.mode);
                               setDraftBonusOrder(bonusChoice.memberOrder);
                               setDraftBonusNotes(bonusChoice.notes);
+                              setDraftBonusGroupChoices(Object.fromEntries(bonusGroups.map(group => {
+                                const saved = order.bonusCardGroupChoices?.[group.id];
+                                const fallback = group.id.startsWith('legacy-') ? {
+                                  groupName: group.name, entitledQuantity: order.bonusCardEntitledQuantity || 0,
+                                  mode: bonusChoice.mode, memberOrder: bonusChoice.memberOrder, notes: bonusChoice.notes,
+                                } as BonusCardGroupChoice : { groupName: group.name, entitledQuantity: 0, mode: 'preference' as const, memberOrder: [], notes: '' };
+                                return [group.id, saved || fallback];
+                              })));
                               setDraftRandomChoices(Object.fromEntries(order.items.flatMap((item, itemIndex) => products.some(product => product.id === item.productId && product.is_random_item) ? [[itemIndex, { choice: item.randomOpenChoice || 'open', preferenceOrder: item.randomPreferenceOrder || [], tryFullSet: Boolean(item.randomTryFullSet) }]] : [])));
                               setOrderNotesMessage('');
                             }}
@@ -1277,7 +1288,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
                     </div>
 
-                        {hasBonusCardChoice && <div className="-mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">滿額小卡許願順序{order.bonusCardEntitledQuantity != null ? `・目前符合 ${order.bonusCardEntitledQuantity} 張` : ''}：{bonusChoice.memberOrder.length || bonusChoice.mode === 'all_members' ? formatBonusCardChoice(bonusChoice) : `${formatBonusCardChoice(bonusChoice)}（尚未填寫順位）`}</div>}
+                        {hasBonusCardChoice && <div className="-mt-2 space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"><p>滿額小卡許願順序</p>{order.bonusCardGroupChoices ? (Object.entries(order.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <p key={groupId}>{choice.groupName || '特典組'}・應得 {choice.entitledQuantity} 張・{choice.mode === 'all_members' ? '全成員' : choice.mode === 'sealed' ? '不代拆' : '排志願序'}{choice.memberOrder?.length ? `：${choice.memberOrder.join(' ＞ ')}` : ''}{choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}{choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}</p>) : <p>{order.bonusCardEntitledQuantity != null ? `目前符合 ${order.bonusCardEntitledQuantity} 張：` : ''}{bonusChoice.memberOrder.length || bonusChoice.mode === 'all_members' ? formatBonusCardChoice(bonusChoice) : `${formatBonusCardChoice(bonusChoice)}（尚未填寫順位）`}</p>}</div>}
 
                     {editingNotesOrderId === order.id && canEditOrderNotes && (
                       <section className="space-y-3 rounded-2xl border border-rose-100 bg-rose-50/40 p-4">
@@ -1296,27 +1307,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100"
                         />
                         </label>
-                        {hasBonusCardConfig || hasBonusCardChoice ? <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
-                          <p className="text-xs font-bold text-amber-950">滿額卡模式與志願</p>
-                          {bonusAllocationLocked && <p className="text-[10px] font-semibold text-rose-700">此團分配已鎖定，滿額卡模式與志願不可修改。</p>}
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                            {([
-                              ['preference', '排志願序（一般分配）'],
-                              ['all_members', '全成員（全本命）'],
-                              ['sealed', '不代拆（原封寄出，可排志願）'],
-                            ] as const).map(([mode, label]) => <button key={mode} type="button" disabled={bonusAllocationLocked} onClick={() => setDraftBonusMode(mode)} className={`rounded-lg border px-2 py-2 text-[10px] font-bold disabled:opacity-50 ${draftBonusMode === mode ? 'border-rose-400 bg-white text-rose-700' : 'border-slate-200 bg-white text-slate-600'}`}>{label}</button>)}
-                          </div>
-                          {draftBonusMode !== 'all_members' && <>
-                            <div className="flex justify-end"><button type="button" disabled={bonusAllocationLocked || draftBonusOrder.length === 0} onClick={() => setDraftBonusOrder([])} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-900 disabled:opacity-50">全部重來</button></div>
-                            <div className="grid grid-cols-3 gap-1.5">{bonusMembers.map(member => {
-                              const index = draftBonusOrder.indexOf(member);
-                              const selected = index >= 0;
-                              return <button key={member} type="button" disabled={bonusAllocationLocked} onClick={() => setDraftBonusOrder(current => current.includes(member) ? current.filter(value => value !== member) : current.length < bonusMembers.length ? [...current, member] : current)} className={`flex items-center justify-between rounded-lg border px-2 py-2 text-[10px] font-bold disabled:opacity-50 ${selected ? 'border-amber-400 bg-white text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`}><span>{member}</span><span>{selected ? index + 1 : ''}</span></button>;
-                            })}</div>
-                            <p className="text-[10px] text-slate-600">志願序：{draftBonusOrder.join(' ＞ ') || '尚未選擇'}</p>
-                          </>}
-                          {draftBonusMode === 'sealed' && <label className="block text-[10px] font-semibold text-slate-700">包裝備註（選填）<input maxLength={500} disabled={bonusAllocationLocked} value={draftBonusNotes} onChange={event => setDraftBonusNotes(event.target.value)} className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs disabled:opacity-50" /></label>}
-                        </div> : null}
+                        {(hasBonusCardConfig || hasBonusCardChoice) && <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3"><p className="text-xs font-bold text-amber-950">各組滿額卡模式與志願</p>{bonusGroups.map(group => {
+                          const choice = draftBonusGroupChoices[group.id] || { groupName: group.name, entitledQuantity: 0, mode: 'preference' as const, memberOrder: [], notes: '' };
+                          const locked = Boolean(group.allocation?.lockedAt || (group.id.startsWith('legacy-') && bonusAllocationLocked));
+                          const updateChoice = (updates: Partial<BonusCardGroupChoice>) => setDraftBonusGroupChoices(current => ({ ...current, [group.id]: { ...choice, ...updates } }));
+                          return <div key={group.id} className="space-y-2 rounded-lg border border-amber-200 bg-white/70 p-2"><p className="text-[11px] font-bold text-amber-950">{group.name}・應得 {choice.entitledQuantity} 張</p>{group.imageUrl && <img src={group.imageUrl} alt={`${group.name}特典`} className="max-h-32 rounded-lg border object-contain" />}{group.description && <p className="whitespace-pre-wrap text-[10px] text-slate-600">{group.description}</p>}{locked && <p className="text-[10px] font-semibold text-rose-700">此特典組分配已鎖定，志願不可修改。</p>}<div className="grid grid-cols-1 gap-2 sm:grid-cols-3">{([['preference', '排志願序'], ...(group.allowAllMembers === false ? [] : [['all_members', '全成員'] as const]), ...(group.allowSealed === false ? [] : [['sealed', '不代拆（可排志願）'] as const])] as const).map(([mode, label]) => <button key={mode} type="button" disabled={locked} onClick={() => updateChoice({ mode })} className={`rounded-lg border px-2 py-2 text-[10px] font-bold disabled:opacity-50 ${choice.mode === mode ? 'border-rose-400 bg-white text-rose-700' : 'border-slate-200 bg-white text-slate-600'}`}>{label}</button>)}</div>{choice.mode !== 'all_members' && <><p className="text-[10px] text-slate-600">{group.preferenceRequired === false ? '志願選填' : '需完成全員志願'}・目前：{choice.memberOrder?.join(' ＞ ') || '尚未選擇'}</p><div className="flex justify-end"><button type="button" disabled={locked || !(choice.memberOrder?.length)} onClick={() => updateChoice({ memberOrder: [] })} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-900 disabled:opacity-50">全部重來</button></div><div className="grid grid-cols-3 gap-1.5">{group.members.map(member => { const index = choice.memberOrder?.indexOf(member) ?? -1; return <button key={member} type="button" disabled={locked} onClick={() => updateChoice({ memberOrder: index >= 0 ? (choice.memberOrder || []).filter(value => value !== member) : (choice.memberOrder || []).length < group.members.length ? [...(choice.memberOrder || []), member] : choice.memberOrder })} className={`flex items-center justify-between rounded-lg border px-2 py-2 text-[10px] font-bold disabled:opacity-50 ${index >= 0 ? 'border-amber-400 bg-white text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`}><span>{member}</span><span>{index >= 0 ? index + 1 : ''}</span></button>; })}</div></>}{choice.mode === 'sealed' && <label className="block text-[10px] font-semibold text-slate-700">包裝備註（選填）<input maxLength={500} disabled={locked} value={choice.notes || ''} onChange={event => updateChoice({ notes: event.target.value })} className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs disabled:opacity-50" /></label>}</div>;
+                        })}</div>}
                         {order.items.map((item, itemIndex) => {
                           const product = products.find(candidate => candidate.id === item.productId);
                           if (!product?.is_random_item) return null;
@@ -1335,7 +1331,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           <button type="button" disabled={isSavingOrderNotes} onClick={() => { setEditingNotesOrderId(''); setOrderNotesMessage(''); }} className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-600 disabled:opacity-50">取消</button>
                           <button
                             type="button"
-                            disabled={isSavingOrderNotes || Boolean((hasBonusCardConfig || hasBonusCardChoice) && !bonusAllocationLocked && draftBonusMode !== 'all_members' && (draftBonusOrder.length !== bonusMembers.length || new Set(draftBonusOrder).size !== bonusMembers.length)) || order.items.some((item, itemIndex) => {
+                            disabled={isSavingOrderNotes || bonusGroups.some(group => {
+                              const choice = draftBonusGroupChoices[group.id];
+                              const locked = Boolean(group.allocation?.lockedAt || (group.id.startsWith('legacy-') && bonusAllocationLocked));
+                              return !locked && choice?.mode !== 'all_members' && group.preferenceRequired !== false && (choice?.memberOrder?.length !== group.members.length || new Set(choice?.memberOrder || []).size !== group.members.length);
+                            }) || order.items.some((item, itemIndex) => {
                               const product = products.find(candidate => candidate.id === item.productId);
                               const choice = draftRandomChoices[itemIndex] || { choice: item.randomOpenChoice || 'open', preferenceOrder: item.randomPreferenceOrder || [] };
                               const members = product?.memberOptions || [];
@@ -1345,9 +1345,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                               setIsSavingOrderNotes(true);
                               setOrderNotesMessage('');
                               try {
-                                const randomChoices = Object.entries(draftRandomChoices).map(([itemIndex, value]) => ({ itemIndex: Number(itemIndex), ...value }));
-                                const choice = hasBonusCardConfig || hasBonusCardChoice ? { mode: draftBonusMode, memberOrder: draftBonusMode === 'all_members' ? [] : draftBonusOrder, notes: draftBonusMode === 'sealed' ? draftBonusNotes.trim() : '' } as BonusCardChoice : undefined;
-                                const result = await onUpdateOrderPreferences(order.id, draftOrderNotes.trim(), bonusAllocationLocked ? undefined : choice, randomChoices.filter(value => !randomAllocationLockedItems.has(value.itemIndex)));
+                                const randomChoices = (Object.entries(draftRandomChoices) as [string, { choice: 'open' | 'sealed'; preferenceOrder: string[]; tryFullSet: boolean }][]).map(([itemIndex, value]) => ({ itemIndex: Number(itemIndex), ...value }));
+                                const legacyGroup = bonusGroups.find(group => group.id.startsWith('legacy-'));
+                                const legacyDraft = legacyGroup ? draftBonusGroupChoices[legacyGroup.id] : undefined;
+                                const choice = legacyDraft && !bonusAllocationLocked ? { mode: legacyDraft.mode, memberOrder: legacyDraft.memberOrder || [], notes: legacyDraft.notes || '' } as BonusCardChoice : undefined;
+                                const result = await onUpdateOrderPreferences(order.id, draftOrderNotes.trim(), choice, randomChoices.filter(value => !randomAllocationLockedItems.has(value.itemIndex)), Object.keys(draftBonusGroupChoices).length ? draftBonusGroupChoices : undefined);
                                 if (result === true) {
                                   setEditingNotesOrderId('');
                                   setOrderNotesMessage('');
@@ -1639,18 +1641,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </div>
                 </section>
 
-                {(reviewingOrder.bonusCardMode || reviewingOrder.bonusCardMemberOrder?.length || reviewingOrder.bonusCardEntitledQuantity != null || reviewingOrder.bonusCardPreference || reviewingOrder.pobPreference || reviewingOrder.items.some(item => item.pobPreference?.trim()) || reviewingOrder.notes) && (() => {
+                {(reviewingOrder.bonusCardGroupChoices || reviewingOrder.bonusCardMode || reviewingOrder.bonusCardMemberOrder?.length || reviewingOrder.bonusCardEntitledQuantity != null || reviewingOrder.bonusCardPreference || reviewingOrder.pobPreference || reviewingOrder.items.some(item => item.pobPreference?.trim()) || reviewingOrder.notes) && (() => {
                   const choice = getBonusCardChoice(reviewingOrder);
-                  const hasBonusCard = Boolean(reviewingOrder.bonusCardMode || reviewingOrder.bonusCardMemberOrder?.length || reviewingOrder.bonusCardEntitledQuantity != null || reviewingOrder.bonusCardPreference || reviewingOrder.pobPreference || reviewingOrder.items.some(item => item.pobPreference?.trim()));
+                  const hasBonusCard = Boolean(reviewingOrder.bonusCardGroupChoices || reviewingOrder.bonusCardMode || reviewingOrder.bonusCardMemberOrder?.length || reviewingOrder.bonusCardEntitledQuantity != null || reviewingOrder.bonusCardPreference || reviewingOrder.pobPreference || reviewingOrder.items.some(item => item.pobPreference?.trim()));
                   const modeLabel = choice.mode === 'all_members' ? '全成員' : choice.mode === 'sealed' ? '不代拆（可排志願）' : '排志願序';
                   return <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 text-sm">
                     <h4 className="mb-2 font-bold text-amber-900">下單備註與特典志願</h4>
-                    {hasBonusCard && <div className="space-y-1">
+                    {hasBonusCard && (reviewingOrder.bonusCardGroupChoices ? <div className="space-y-1">{(Object.entries(reviewingOrder.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId}><p>{choice.groupName || '特典組'}・符合 {choice.entitledQuantity} 張・{choice.mode === 'all_members' ? '全成員' : choice.mode === 'sealed' ? '不代拆可排志願' : '排志願序'}</p><p className="whitespace-pre-wrap break-words">滿額卡志願順序：{choice.memberOrder?.join(' ＞ ') || (choice.mode === 'all_members' ? '全成員' : '尚未填寫')}</p>{choice.notes && <p>包裝備註：{choice.notes}</p>}</div>)}</div> : <div className="space-y-1">
                       <p>符合滿額張數：{reviewingOrder.bonusCardEntitledQuantity ?? 0} 張</p>
                       <p>選擇模式：{modeLabel}</p>
                       <p className="whitespace-pre-wrap break-words">滿額卡志願順序：{choice.memberOrder.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}</p>
                       {choice.notes.trim() && <p className="whitespace-pre-wrap break-words">包裝備註：{choice.notes}</p>}
-                    </div>}
+                    </div>)}
                     {reviewingOrder.notes && <p className={`${hasBonusCard ? 'mt-2 border-t border-amber-200 pt-2' : ''} whitespace-pre-wrap break-words`}>訂單備註：{reviewingOrder.notes}</p>}
                   </section>;
                 })()}
