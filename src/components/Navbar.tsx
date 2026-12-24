@@ -4,7 +4,6 @@ import {
   Search, 
   Menu, 
   X, 
-  Share2, 
   User, 
   Sparkles, 
   Package, 
@@ -22,9 +21,10 @@ interface NavbarProps {
   onNavigate: (page: ActivePage) => void;
   cartCount: number;
   onOpenCart: () => void;
-  onOpenShare: () => void;
   currentUser: UserProfile;
   onSwitchUserRole: () => void;
+  memberInquiryUnreadCount: number;
+  adminInquiryUnreadCount: number;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -32,18 +32,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   onNavigate,
   cartCount,
   onOpenCart,
-  onOpenShare,
   currentUser,
-  onSwitchUserRole
+  onSwitchUserRole,
+  memberInquiryUnreadCount,
+  adminInquiryUnreadCount
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const navLinks: { page: ActivePage; label: string; badge?: string }[] = [
+  const navLinks: { page: ActivePage; label: string; badge?: string; unreadCount?: number }[] = [
     { page: 'home', label: '首頁' },
     { page: 'products', label: '周邊介紹', badge: '熱門集單' },
-    { page: 'login', label: '會員中心' },
+    { page: 'login', label: '會員中心', unreadCount: memberInquiryUnreadCount },
     { page: 'contact', label: '聯絡方式' },
-    ...(currentUser.role === 'admin' ? [{ page: 'admin' as ActivePage, label: '團務後台', badge: '管理員' }] : []),
+    ...(currentUser.role === 'admin' ? [{ page: 'admin' as ActivePage, label: '團務後台', badge: '管理員', unreadCount: adminInquiryUnreadCount }] : []),
   ];
 
   const handleLinkClick = (page: ActivePage) => {
@@ -78,7 +79,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Desktop Navigation Links */}
           <nav className="hidden lg:flex items-center space-x-1">
-            {navLinks.map(({ page, label, badge }) => {
+            {navLinks.map(({ page, label, badge, unreadCount }) => {
               const isActive = currentPage === page;
               return (
                 <button
@@ -102,6 +103,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                       {badge}
                     </span>
                   )}
+                  {Boolean(unreadCount) && (
+                    <span aria-label={`${unreadCount} 則未讀諮詢`} className="inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                      {unreadCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -109,18 +115,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Right Action Icons & Profile */}
           <div className="flex items-center space-x-2 sm:space-x-3">
-            {/* Social Share Modal Trigger */}
-            <button
-              type="button"
-              id="navbar-share-btn"
-              onClick={onOpenShare}
-              className="p-2 sm:px-3 sm:py-2 rounded-xl text-slate-600 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-100 text-xs font-medium flex items-center gap-1.5 transition-colors"
-              title="社群分享預覽 (Threads/FB)"
-            >
-              <Share2 className="w-4 h-4 text-rose-500" />
-              <span className="hidden md:inline">社群預覽</span>
-            </button>
-
             {/* Shopping Cart Button */}
             <button
               type="button"
@@ -195,7 +189,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <p className="text-xs text-slate-500">{currentUser.role === 'admin' ? '最高權限團長' : 'ONCE 認證粉絲'}</p>
               </div>
             </div>
-            {currentUser.isLoggedIn && (
+            {currentUser.isLoggedIn && currentUser.role === 'admin' && (
               <button
                 type="button"
                 onClick={onSwitchUserRole}
@@ -206,7 +200,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </div>
 
-          {navLinks.map(({ page, label, badge }) => (
+          {navLinks.map(({ page, label, badge, unreadCount }) => (
             <button
               key={page}
               type="button"
@@ -217,28 +211,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                   : 'text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <span>{label}</span>
-              {badge && (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-medium">
-                  {badge}
-                </span>
-              )}
+              <span className="flex items-center gap-1.5">{label}{Boolean(unreadCount) && <span aria-label={`${unreadCount} 則未讀諮詢`} className="inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">{unreadCount}</span>}</span>
+              {badge && <span className="text-xs px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-medium">{badge}</span>}
             </button>
           ))}
 
           <div className="pt-3 border-t border-slate-100 space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                onOpenShare();
-                setMobileMenuOpen(false);
-              }}
-              className="w-full flex items-center justify-center gap-2 py-2 text-xs font-medium text-slate-700 bg-slate-50 rounded-xl border border-slate-200"
-            >
-              <Share2 className="w-4 h-4 text-rose-500" />
-              <span>社群分享預覽 (Threads / FB)</span>
-            </button>
-
             <button
               type="button"
               onClick={() => handleLinkClick('login')}

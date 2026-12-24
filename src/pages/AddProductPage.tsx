@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Sparkles, 
-  Plus, 
-  ArrowLeft, 
-  Image as ImageIcon, 
-  Check, 
-  Calendar, 
-  DollarSign, 
-  Users, 
+import {
+  Sparkles,
+  Plus,
+  ArrowLeft,
+  Image as ImageIcon,
+  Check,
+  Calendar,
+  DollarSign,
+  Users,
   ShieldCheck,
   Flame,
   ArrowRight,
@@ -16,25 +16,32 @@ import {
   RotateCcw,
   CreditCard,
   ShieldAlert,
-  Lock
+  Lock,
+  X,
+  ArrowUp,
+  ArrowDown
 } from 'lucide-react';
-import { Product, Artist, ProductCategory, ActivePage, UserProfile } from '../types';
+import { Product, Artist, ProductCategory, ActivePage, UserProfile, normalizeOfficialPaymentAccount } from '../types';
 import { PageHeader } from '../components/PageHeader';
 import { useArtistGroups } from '../hooks/useArtistGroups';
 import { isProductAvailable, supabase } from '../lib/supabase';
+import { deleteImageFromR2, prepareImageThumbnail, prepareImageUpload, uploadImageToR2 } from '../utils/imageUpload';
+import { getProductThumbnailUrl, sortProductListingItems } from '../utils/productImages';
 
 interface AddProductPageProps {
   onAddProduct: (product: Product) => Promise<boolean>;
   editingProduct?: Product | null;
   editingProducts?: Product[];
   onUpdateProduct?: (product: Product) => Promise<boolean>;
+  onArchiveProducts?: (productIds: string[]) => Promise<boolean>;
   onNavigate: (page: ActivePage) => void;
-  onOpenShare: () => void;
   currentUser?: UserProfile;
   onSwitchUserRole?: () => void;
 }
 
-const DRAFT_STORAGE_KEY = 'jyp_select_add_product_draft';
+const DRAFT_STORAGE_KEY = 'jyp_select_add_product_draft_v2';
+
+const parseMemberOptions = (text: string) => text.split(/[,，、\n]+/).map(member => member.trim()).filter(Boolean);
 
 interface AdditionalProductDraft {
   id: string;
@@ -43,8 +50,14 @@ interface AdditionalProductDraft {
   krwPrice: number;
   jpyPrice: number;
   purchaseLimit?: number;
+  stockLimit?: number;
+  memberStockLimits: Record<string, number | undefined>;
   canChooseMember: boolean;
   memberOptionsText: string;
+  is_random_item: boolean;
+  set_size: number;
+  bonusCardEligible: boolean;
+  galleryImages: string[];
 }
 
 export const AddProductPage: React.FC<AddProductPageProps> = ({
@@ -52,8 +65,8 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   editingProduct,
   editingProducts,
   onUpdateProduct,
+  onArchiveProducts,
   onNavigate,
-  onOpenShare,
   currentUser,
   onSwitchUserRole,
 }) => {
@@ -66,34 +79,63 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   const savedDraft = (() => {
     try {
       const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed as Record<string, any>
+        : null;
     } catch {
       return null;
     }
   })();
+  // Drafts can outlive app versions and may have older or malformed field shapes.
+  // Normalize collection fields before rendering so one stale draft cannot crash
+  // the whole page for an administrator on another computer.
+  const draftArray = (value: unknown): any[] => Array.isArray(value) ? value : [];
+  const draftStrings = (value: unknown): string[] => draftArray(value).filter((item): item is string => typeof item === 'string');
 
-  const [artist, setArtist] = useState<Artist>(editingProduct?.artist || savedDraft?.artist || 'TWICE');
-  const [campaign, setCampaign] = useState<string>(editingProduct?.campaign || savedDraft?.campaign || '10th_Anniversary');
-  const [category, setCategory] = useState<ProductCategory>(editingProduct?.category || savedDraft?.category || '演唱會/巡迴周邊');
+  const [artist, setArtist] = useState<Artist>(editingProduct?.artist || savedDraft?.artist || '');
+  const [campaign, setCampaign] = useState<string>(editingProduct?.campaign || savedDraft?.campaign || '');
+  const [category, setCategory] = useState<ProductCategory>(editingProduct?.category || savedDraft?.category || '' as ProductCategory);
   const [title, setTitle] = useState(editingProduct?.title || savedDraft?.title || '');
-  const [price, setPrice] = useState<number>(editingProduct?.price ?? savedDraft?.price ?? 1280);
-  const [krwPrice, setKrwPrice] = useState<number>(editingProduct?.krwPrice ?? savedDraft?.krwPrice ?? 55000);
-  const [jpyPrice, setJpyPrice] = useState<number>(editingProduct?.jpyPrice ?? savedDraft?.jpyPrice ?? 6200);
+  const [primaryProductId, setPrimaryProductId] = useState(editingProduct?.id || savedDraft?.primaryProductId || `prod-draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const [price, setPrice] = useState<number>(editingProduct?.price ?? savedDraft?.price ?? 0);
+  const [krwPrice, setKrwPrice] = useState<number>(editingProduct?.krwPrice ?? savedDraft?.krwPrice ?? 0);
+  const [jpyPrice, setJpyPrice] = useState<number>(editingProduct?.jpyPrice ?? savedDraft?.jpyPrice ?? 0);
   const [purchaseLimit, setPurchaseLimit] = useState<number | undefined>(editingProduct?.purchaseLimit ?? savedDraft?.purchaseLimit);
-  const [targetUnits, setTargetUnits] = useState<number>(editingProduct?.targetUnits ?? savedDraft?.targetUnits ?? 100);
-  const [deadline, setDeadline] = useState(editingProduct?.deadline || savedDraft?.deadline || '2026-10-15T23:59:59');
+  const [stockLimit, setStockLimit] = useState<number | undefined>(editingProduct?.stockLimit ?? savedDraft?.stockLimit);
+  const [memberStockLimits, setMemberStockLimits] = useState<Record<string, number | undefined>>(
+    editingProduct?.memberStockLimits || savedDraft?.memberStockLimits || {}
+  );
+  const [isRandomItem, setIsRandomItem] = useState(Boolean(editingProduct?.is_random_item ?? savedDraft?.is_random_item));
+  const [randomSetSize, setRandomSetSize] = useState<number>(editingProduct?.set_size ?? savedDraft?.set_size ?? 9);
+  const [primaryBonusEligible, setPrimaryBonusEligible] = useState(editingProduct?.bonusCardEligible !== false);
+  const [bonusCardTriggerMode, setBonusCardTriggerMode] = useState<NonNullable<Product['bonusCardTriggerMode']>>(editingProduct?.bonusCardTriggerMode ?? (editingProduct?.bonusCardThreshold ? 'spend' : savedDraft?.bonusCardTriggerMode ?? (savedDraft?.bonusCardThreshold ? 'spend' : 'none')));
+  const [bonusCardThreshold, setBonusCardThreshold] = useState<number>(editingProduct?.bonusCardThreshold ?? savedDraft?.bonusCardThreshold ?? 0);
+  const [bonusCardThresholdCurrency, setBonusCardThresholdCurrency] = useState<Product['bonusCardThresholdCurrency']>(editingProduct?.bonusCardThresholdCurrency ?? savedDraft?.bonusCardThresholdCurrency ?? 'TWD');
+  const [bonusCardQuantityStep, setBonusCardQuantityStep] = useState<number>(editingProduct?.bonusCardQuantityStep ?? savedDraft?.bonusCardQuantityStep ?? 1);
+  const [bonusCardQuantityAward, setBonusCardQuantityAward] = useState<number>(editingProduct?.bonusCardQuantityAward ?? savedDraft?.bonusCardQuantityAward ?? 1);
+  const [bonusCardRewardProductIds, setBonusCardRewardProductIds] = useState<string[]>(editingProduct?.bonusCardRewardProductIds ?? draftStrings(savedDraft?.bonusCardRewardProductIds));
+  const [bonusCardSetSize, setBonusCardSetSize] = useState<number>(editingProduct?.bonusCardSetSize ?? savedDraft?.bonusCardSetSize ?? 9);
+  const [bonusCardReserveSets, setBonusCardReserveSets] = useState<number>(editingProduct?.bonusCardReserveSets ?? savedDraft?.bonusCardReserveSets ?? 0);
+  const [bonusCardMembersText, setBonusCardMembersText] = useState<string>((editingProduct?.bonusCardMembers || draftStrings(savedDraft?.bonusCardMembers)).join(', '));
+  const [targetUnits, setTargetUnits] = useState<number>(editingProduct?.targetUnits ?? savedDraft?.targetUnits ?? 0);
   const [unpublishAt, setUnpublishAt] = useState(editingProduct?.unpublishAt || '');
-  
+
   // Multiple images state
   const [galleryImages, setGalleryImages] = useState<string[]>(
+    editingProduct?.listingGallery?.length
+      ? editingProduct.listingGallery
+      : editingProduct?.listingImageUrl || editingProduct?.imageUrl
+      ? [editingProduct.listingImageUrl || editingProduct.imageUrl]
+      : draftStrings(savedDraft?.listingGalleryImages).length ? draftStrings(savedDraft?.listingGalleryImages) : draftStrings(savedDraft?.galleryImages)
+  );
+  const [primaryProductImages, setPrimaryProductImages] = useState<string[]>(
     editingProduct?.gallery?.length
       ? editingProduct.gallery
-      : savedDraft?.galleryImages && savedDraft.galleryImages.length > 0
-      ? savedDraft.galleryImages
-      : [
-          'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?q=80&w=1000&auto=format&fit=crop',
-          'https://images.unsplash.com/photo-1551028719-00167b16eac5?q=80&w=1000&auto=format&fit=crop'
-        ]
+      : editingProduct?.imageUrl
+      ? [editingProduct.imageUrl]
+      : draftStrings(savedDraft?.primaryProductImages).length ? draftStrings(savedDraft?.primaryProductImages) : draftStrings(savedDraft?.galleryImages)
   );
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [imageUploadError, setImageUploadError] = useState('');
@@ -102,13 +144,13 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   const [draggedImageIndex, setDraggedImageIndex] = useState<number | null>(null);
 
   const [pobDetail, setPobDetail] = useState(
-    editingProduct?.pobDetail || savedDraft?.pobDetail || '贈送官方限量限定自拍小卡乙張（9款隨機發放）'
+    editingProduct?.pobDetail || savedDraft?.pobDetail || ''
   );
   const [memberOptionsText, setMemberOptionsText] = useState(
-    editingProduct?.memberOptions?.join(', ') || savedDraft?.memberOptionsText || '娜璉, 定延, Momo, Sana, 志效, Mina, 多賢, 彩瑛, 子瑜'
+    editingProduct?.memberOptions?.join(', ') || savedDraft?.memberOptionsText || ''
   );
   const [canChooseMember, setCanChooseMember] = useState<boolean>(
-    editingProduct ? Boolean(editingProduct.memberOptions?.length) : savedDraft?.canChooseMember ?? true
+    editingProduct ? Boolean(editingProduct.memberOptions?.length) && !editingProduct.is_random_item : Boolean(savedDraft?.canChooseMember) && !Boolean(savedDraft?.is_random_item)
   );
   const [additionalProducts, setAdditionalProducts] = useState<AdditionalProductDraft[]>(
     editingProducts?.length
@@ -119,33 +161,75 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
           krwPrice: product.krwPrice || 0,
           jpyPrice: product.jpyPrice || 0,
           purchaseLimit: product.purchaseLimit,
-          canChooseMember: Boolean(product.memberOptions?.length),
+          stockLimit: product.stockLimit,
+          memberStockLimits: product.memberStockLimits || {},
+          canChooseMember: Boolean(product.memberOptions?.length) && !product.is_random_item,
           memberOptionsText: product.memberOptions?.join(', ') || '',
+          is_random_item: Boolean(product.is_random_item),
+          set_size: product.set_size || product.memberOptions?.length || 9,
+          bonusCardEligible: product.bonusCardEligible !== false,
+          galleryImages: product.gallery?.length ? product.gallery : [product.imageUrl],
         }))
-      : editingProduct ? [] : (savedDraft?.additionalProducts || []).map((item: Partial<AdditionalProductDraft>) => ({
+      : editingProduct ? [] : draftArray(savedDraft?.additionalProducts).filter(item => item && typeof item === 'object' && !Array.isArray(item)).map((item: Partial<AdditionalProductDraft>) => ({
           id: item.id || `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           title: item.title || '',
           price: item.price || 0,
           krwPrice: item.krwPrice || 0,
           jpyPrice: item.jpyPrice || 0,
           purchaseLimit: item.purchaseLimit,
-          canChooseMember: item.canChooseMember || false,
+          stockLimit: item.stockLimit,
+          memberStockLimits: item.memberStockLimits || {},
+          canChooseMember: Boolean(item.canChooseMember) && !item.is_random_item,
           memberOptionsText: item.memberOptionsText || '',
-        }))
+          is_random_item: item.is_random_item || false,
+          set_size: item.set_size || 9,
+          bonusCardEligible: item.bonusCardEligible !== false,
+          galleryImages: Array.isArray(item.galleryImages) ? item.galleryImages.filter((image): image is string => typeof image === 'string') : [],
+      }))
   );
+  const [listingOrderIds, setListingOrderIds] = useState<string[]>(() => sortProductListingItems(editingProducts?.length ? editingProducts : editingProduct ? [editingProduct] : []).map(product => product.id));
+  useEffect(() => {
+    const currentIds = [primaryProductId, ...additionalProducts.map(item => item.id)];
+    setListingOrderIds(previous => {
+      const retained = previous.filter(id => currentIds.includes(id));
+      const added = currentIds.filter(id => !retained.includes(id));
+      return retained.length === previous.length && added.length === 0 ? previous : [...retained, ...added];
+    });
+  }, [primaryProductId, additionalProducts]);
+  const moveListingProduct = (id: string, direction: -1 | 1) => {
+    setListingOrderIds(previous => {
+      const index = previous.indexOf(id);
+      const nextIndex = index + direction;
+      if (index < 0 || nextIndex < 0 || nextIndex >= previous.length) return previous;
+      const updated = [...previous];
+      [updated[index], updated[nextIndex]] = [updated[nextIndex], updated[index]];
+      return updated;
+    });
+  };
+  const [removedExistingProductIds, setRemovedExistingProductIds] = useState<string[]>([]);
   const [description, setDescription] = useState(
-    editingProduct?.description || savedDraft?.description || 'JYP 官方原廠授權正版商品。所有訂單直接向首爾官方鎖定配額，首週保證反映韓國銷量榜單。'
+    editingProduct?.description || savedDraft?.description || ''
   );
   const [releaseDateText, setReleaseDateText] = useState(
-    editingProduct?.releaseDateText || savedDraft?.releaseDateText || '預計 10 月中旬由韓國 EMS 空運抵台'
+    editingProduct?.releaseDateText || savedDraft?.releaseDateText || ''
   );
-  const [isHot, setIsHot] = useState<boolean>(editingProduct?.isHot ?? savedDraft?.isHot ?? true);
-  // Requirement 2: 選擇付款方式共3種
+  const [isHot, setIsHot] = useState<boolean>(editingProduct?.isHot ?? savedDraft?.isHot ?? false);
+  const [deductShippingToSecondPayment, setDeductShippingToSecondPayment] = useState<boolean>(
+    editingProducts?.some(product => product.deductShippingToSecondPayment)
+      ?? editingProduct?.deductShippingToSecondPayment
+      ?? savedDraft?.deductShippingToSecondPayment
+      ?? false
+  );
+  // Official payment accounts available for new group buys.
   const [paymentMethod, setPaymentMethod] = useState<string>(
-    editingProduct?.paymentMethod || savedDraft?.paymentMethod || '全支付(389)11016053741860'
+    normalizeOfficialPaymentAccount(editingProduct?.paymentMethod || savedDraft?.paymentMethod)
   );
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  useEffect(() => {
+    if (!submitError) return;
+    document.querySelector('[data-product-submit-error]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [submitError]);
   const [draftSavedTip, setDraftSavedTip] = useState(false);
 
   useEffect(() => {
@@ -184,16 +268,30 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     const draft = {
       artist,
       campaign,
+      primaryProductId,
       category,
       title,
       price,
       krwPrice,
       jpyPrice,
       purchaseLimit,
+      stockLimit,
+      memberStockLimits,
+      is_random_item: isRandomItem,
+      set_size: randomSetSize,
+      bonusCardTriggerMode,
+      bonusCardThreshold,
+      bonusCardThresholdCurrency,
+      bonusCardQuantityStep,
+      bonusCardQuantityAward,
+      bonusCardRewardProductIds,
+      bonusCardSetSize,
+      bonusCardReserveSets,
+      bonusCardMembers: bonusCardMembersText,
       targetUnits,
-      deadline,
       unpublishAt,
       galleryImages,
+      primaryProductImages,
       pobDetail,
       memberOptionsText,
       canChooseMember,
@@ -201,6 +299,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       description,
       releaseDateText,
       isHot,
+      deductShippingToSecondPayment,
       paymentMethod,
     };
     try {
@@ -211,16 +310,30 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   }, [
     artist,
     campaign,
+    primaryProductId,
     category,
     title,
     price,
     krwPrice,
     jpyPrice,
     purchaseLimit,
+    stockLimit,
+    memberStockLimits,
+    isRandomItem,
+    randomSetSize,
+    bonusCardTriggerMode,
+    bonusCardThreshold,
+    bonusCardThresholdCurrency,
+    bonusCardQuantityStep,
+    bonusCardQuantityAward,
+    bonusCardRewardProductIds,
+    bonusCardSetSize,
+    bonusCardReserveSets,
+    bonusCardMembersText,
     targetUnits,
-    deadline,
     unpublishAt,
     galleryImages,
+    primaryProductImages,
     pobDetail,
     memberOptionsText,
     canChooseMember,
@@ -228,6 +341,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     description,
     releaseDateText,
     isHot,
+    deductShippingToSecondPayment,
     paymentMethod,
   ]);
 
@@ -236,17 +350,28 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     if (window.confirm('確定要清空已填寫的商品草稿並重設嗎？')) {
       localStorage.removeItem(DRAFT_STORAGE_KEY);
       setTitle('');
-      setPrice(1200);
+      setArtist('');
+      setCampaign('');
+      setCategory('' as ProductCategory);
+      setPrice(0);
       setAdditionalProducts([]);
-      setCanChooseMember(true);
-      setKrwPrice(50000);
-      setJpyPrice(5500);
-      setPaymentMethod('全支付(389)11016053741860');
-      setGalleryImages([
-        'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?q=80&w=1000&auto=format&fit=crop'
-      ]);
+      setCanChooseMember(false);
+      setKrwPrice(0);
+      setJpyPrice(0);
+      setPurchaseLimit(undefined);
+      setStockLimit(undefined);
+      setMemberStockLimits({});
+      setTargetUnits(0);
+      setUnpublishAt('');
+      setGalleryImages([]);
+      setPrimaryProductImages([]);
+      setMemberOptionsText('');
       setPobDetail('');
       setDescription('');
+      setReleaseDateText('');
+      setIsHot(false);
+      setDeductShippingToSecondPayment(false);
+      setPaymentMethod('');
     }
   };
 
@@ -270,49 +395,94 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     setTimeout(() => setDraftSavedTip(false), 2000);
   };
 
-  // Upload selected images to shared Supabase Storage so every visitor/device can load them.
-  const handleImageFilesSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files: File[] = event.target.files ? Array.from(event.target.files) as File[] : [];
-    event.target.value = '';
-    if (!files.length) return;
+  // Upload files to shared storage; saved URLs are attached to one sellable product/variant.
+  const uploadImageFiles = async (files: File[], currentCount = 0): Promise<string[]> => {
+    if (!files.length) return [];
     setImageUploadError('');
     const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
     if (files.some(file => !allowedTypes.has(file.type) || file.size > 10 * 1024 * 1024)) {
       setImageUploadError('請選擇 JPG、PNG、WebP 或 GIF 圖片，每張不可超過 10 MB。');
-      return;
+      return [];
     }
-    if (galleryImages.length + files.length > 12) {
+    if (currentCount + files.length > 12) {
       setImageUploadError('一個商品最多可放 12 張圖片。');
-      return;
+      return [];
     }
 
     setIsUploadingImages(true);
     const uploadedUrls: string[] = [];
     try {
       for (const file of files) {
-        const extension = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-        const path = `${crypto.randomUUID()}.${extension}`;
-        const { error } = await supabase.storage.from('product-images').upload(path, file, {
-          cacheControl: '3600',
-          contentType: file.type,
-          upsert: false,
-        });
-        if (error) throw error;
-        uploadedUrls.push(supabase.storage.from('product-images').getPublicUrl(path).data.publicUrl);
+        const prepared = await prepareImageUpload(file);
+        const { blob, extension, contentType } = prepared;
+        const thumbnail = await prepareImageThumbnail(file);
+        const id = crypto.randomUUID();
+        const path = thumbnail ? `full/${id}.${extension}` : `${id}.${extension}`;
+        const publicUrl = await uploadImageToR2(blob, path, contentType);
+        if (thumbnail) {
+          try {
+            await uploadImageToR2(thumbnail, `thumbs/${id}.webp`, 'image/webp');
+          } catch (thumbnailError) {
+            await deleteImageFromR2(publicUrl).catch(() => undefined);
+            throw thumbnailError;
+          }
+        }
+        uploadedUrls.push(publicUrl);
       }
-      setGalleryImages(prev => [...prev, ...uploadedUrls]);
+      return uploadedUrls;
     } catch (error) {
       console.error('Product image upload failed', error);
       setImageUploadError('圖片上傳失敗，請確認網路後再試一次。');
+      return [];
     } finally {
       setIsUploadingImages(false);
     }
   };
 
+  const handleImageFilesSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files ? Array.from(event.target.files) as File[] : [];
+    event.target.value = '';
+    const urls = await uploadImageFiles(files, galleryImages.length);
+    if (urls.length) setGalleryImages(previous => [...previous, ...urls]);
+  };
+
+  const handlePrimaryProductImagesSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files ? Array.from(event.target.files) as File[] : [];
+    event.target.value = '';
+    const urls = await uploadImageFiles(files, primaryProductImages.length);
+    if (urls.length) setPrimaryProductImages(previous => [...previous, ...urls]);
+  };
+
+  const handleAdditionalImagesSelected = async (id: string, event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files ? Array.from(event.target.files) as File[] : [];
+    event.target.value = '';
+    const item = additionalProducts.find(product => product.id === id);
+    const urls = await uploadImageFiles(files, item?.galleryImages.length || 0);
+    if (urls.length) handleUpdateAdditionalProduct(id, { galleryImages: [...(item?.galleryImages || []), ...urls] });
+  };
+
+  const handleReorderProductImages = (productId: string, isPrimary: boolean, fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    const reorder = (images: string[]) => {
+      if (fromIndex < 0 || toIndex < 0 || fromIndex >= images.length || toIndex >= images.length) return images;
+      const updated = [...images];
+      const [moved] = updated.splice(fromIndex, 1);
+      updated.splice(toIndex, 0, moved);
+      return updated;
+    };
+    if (isPrimary) {
+      setPrimaryProductImages(previous => reorder(previous));
+      return;
+    }
+    setAdditionalProducts(previous => previous.map(product => product.id === productId
+      ? { ...product, galleryImages: reorder(product.galleryImages) }
+      : product));
+  };
+
   const handleRemoveImage = (indexToRemove: number) => {
     setGalleryImages(prev => {
       const updated = prev.filter((_, idx) => idx !== indexToRemove);
-      return updated.length > 0 ? updated : ['https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?q=80&w=1000&auto=format&fit=crop'];
+      return updated;
     });
     if (activePreviewIndex >= galleryImages.length - 1) {
       setActivePreviewIndex(0);
@@ -340,7 +510,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   const handleAddAdditionalProduct = () => {
     setAdditionalProducts(prev => [
       ...prev,
-      { id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: '', price: 0, krwPrice: 0, jpyPrice: 0, purchaseLimit: undefined, canChooseMember: false, memberOptionsText: '' }
+    { id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: '', price: 0, krwPrice: 0, jpyPrice: 0, purchaseLimit: undefined, stockLimit: undefined, memberStockLimits: {}, canChooseMember: false, memberOptionsText: '', is_random_item: false, set_size: 9, bonusCardEligible: true, galleryImages: [] }
     ]);
   };
 
@@ -350,6 +520,39 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
 
   const handleRemoveAdditionalProduct = (id: string) => {
     setAdditionalProducts(prev => prev.filter(item => item.id !== id));
+    setBonusCardRewardProductIds(current => current.filter(productId => productId !== id));
+  };
+
+  const handleRemoveGroupProduct = (id: string) => {
+    if (!window.confirm('儲存團務後，這項商品會從團務中移除並下架；既有訂單記錄會保留，也可以在後台重新上架。確定移除？')) return;
+
+    if (editingProducts?.some(product => product.id === id)) {
+      setRemovedExistingProductIds(prev => prev.includes(id) ? prev : [...prev, id]);
+    }
+    setBonusCardRewardProductIds(current => current.filter(productId => productId !== id));
+
+    if (id === primaryProductId) {
+      const promoted = additionalProducts[0];
+      if (!promoted) return;
+      setPrimaryProductId(promoted.id);
+      setTitle(promoted.title);
+      setPrice(promoted.price);
+      setKrwPrice(promoted.krwPrice);
+      setJpyPrice(promoted.jpyPrice);
+      setPurchaseLimit(promoted.purchaseLimit);
+      setStockLimit(promoted.stockLimit);
+      setMemberStockLimits(promoted.memberStockLimits || {});
+      setIsRandomItem(promoted.is_random_item);
+      setRandomSetSize(promoted.set_size);
+      setPrimaryBonusEligible(promoted.bonusCardEligible);
+      setCanChooseMember(promoted.canChooseMember && !promoted.is_random_item);
+      setMemberOptionsText(promoted.memberOptionsText);
+      setPrimaryProductImages(promoted.galleryImages);
+      setAdditionalProducts(prev => prev.filter(item => item.id !== promoted.id));
+      return;
+    }
+
+    handleRemoveAdditionalProduct(id);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -359,37 +562,88 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       return;
     }
     setSubmitError('');
+    if (!artist || !campaign.trim() || !category || !paymentMethod || !pobDetail.trim()) {
+      setSubmitError('請確認藝人團體、主題、商品類別、付款方式與官方特典說明都已填寫。');
+      return;
+    }
     const productDrafts = [
-      { id: 'primary', title, price, krwPrice, jpyPrice, canChooseMember, memberOptionsText },
+      { id: primaryProductId, title, price, krwPrice, jpyPrice, purchaseLimit, stockLimit, memberStockLimits, canChooseMember, memberOptionsText, is_random_item: isRandomItem, set_size: randomSetSize, bonusCardEligible: primaryBonusEligible, galleryImages: primaryProductImages },
       ...additionalProducts,
     ];
+    const listingOrderById = new Map(listingOrderIds.map((id, index) => [id, index]));
     if (productDrafts.some(item => !item.title.trim() || item.price <= 0)) {
       setSubmitError('請填寫每個品項的商品名稱和台幣售價。');
       return;
     }
-    if (productDrafts.some(item => item.canChooseMember && !item.memberOptionsText.split(/[,，\n]/).some(member => member.trim()))) {
+    if (productDrafts.some(item => item.canChooseMember && parseMemberOptions(item.memberOptionsText).length === 0)) {
       setSubmitError('已勾選可選團員的商品，請填入該商品可選的團員名單。');
+      return;
+    }
+    const cardMembers = parseMemberOptions(bonusCardMembersText);
+    if (bonusCardTriggerMode !== 'none' && (cardMembers.length !== bonusCardSetSize || new Set(cardMembers).size !== cardMembers.length)) {
+      setSubmitError(`官方特典已啟用，請設定 ${bonusCardSetSize} 位不重複成員。`);
+      return;
+    }
+    if (bonusCardTriggerMode === 'spend' && (!Number.isInteger(bonusCardThreshold) || bonusCardThreshold < 1)) {
+      setSubmitError('請設定大於 0 的滿額贈門檻。');
+      return;
+    }
+    if (bonusCardTriggerMode === 'quantity' && (!Number.isInteger(bonusCardQuantityStep) || bonusCardQuantityStep < 1 || !Number.isInteger(bonusCardQuantityAward) || bonusCardQuantityAward < 1 || !bonusCardRewardProductIds.some(id => productDrafts.some(item => item.id === id)))) {
+      setSubmitError('請選擇至少一項指定商品，並設定每滿幾件贈送幾張（皆需為正整數）。');
+      return;
+    }
+    if (productDrafts.some(item => item.is_random_item && (!Number.isInteger(item.set_size) || item.set_size < 1 || parseMemberOptions(item.memberOptionsText).length !== item.set_size || new Set(parseMemberOptions(item.memberOptionsText)).size !== item.set_size))) {
+      setSubmitError('隨機商品請設定正整數套組數量，並填入相同數量且不重複的志願成員名單。');
       return;
     }
     if (productDrafts.some(item => item.purchaseLimit !== undefined && (!Number.isInteger(item.purchaseLimit) || item.purchaseLimit < 1))) {
       setSubmitError('限購數量請填寫 1 以上的整數，或留空不限制。');
       return;
     }
+    if (productDrafts.some(item => item.stockLimit !== undefined && (!Number.isInteger(item.stockLimit) || item.stockLimit < 1))) {
+      setSubmitError('限量數量請填寫 1 以上的整數，或留空不限制。');
+      return;
+    }
+    if (productDrafts.some(item => (Object.values(item.memberStockLimits || {}) as (number | undefined)[]).some(limit => limit !== undefined && (!Number.isInteger(limit) || limit < 1)))) {
+      setSubmitError('各團員限量請填寫 1 以上的整數，或留空代表該團員不限量。');
+      return;
+    }
+    if (productDrafts.some(item => item.galleryImages.length === 0)) {
+      setSubmitError('請為每個商品上傳至少一張圖片，圖片會獨立綁定該商品。');
+      return;
+    }
+    if (galleryImages.length === 0) {
+      setSubmitError('請上傳團務主圖與細節圖。');
+      return;
+    }
 
-    const primaryImage = galleryImages[0] || 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?q=80&w=1000&auto=format&fit=crop';
+    const primaryImage = galleryImages[0] || '';
 
+    const originalBonusMode = editingProduct?.bonusCardTriggerMode || (editingProduct?.bonusCardThreshold ? 'spend' : 'none');
+    const bonusCardSettingsUnchanged = Boolean(editingProduct)
+      && originalBonusMode === bonusCardTriggerMode
+      && (editingProduct?.bonusCardThreshold || undefined) === (bonusCardTriggerMode === 'spend' ? bonusCardThreshold : undefined)
+      && (editingProduct?.bonusCardThresholdCurrency || undefined) === (bonusCardTriggerMode === 'spend' ? bonusCardThresholdCurrency : undefined)
+      && (editingProduct?.bonusCardQuantityStep || undefined) === (bonusCardTriggerMode === 'quantity' ? bonusCardQuantityStep : undefined)
+      && (editingProduct?.bonusCardQuantityAward || undefined) === (bonusCardTriggerMode === 'quantity' ? bonusCardQuantityAward : undefined)
+      && JSON.stringify(editingProduct?.bonusCardRewardProductIds || []) === JSON.stringify(bonusCardTriggerMode === 'quantity' ? bonusCardRewardProductIds.filter(id => productDrafts.some(item => item.id === id)) : [])
+      && (editingProduct?.bonusCardSetSize || undefined) === (bonusCardTriggerMode !== 'none' ? bonusCardSetSize : undefined)
+      && JSON.stringify(editingProduct?.bonusCardMembers || []) === JSON.stringify(bonusCardTriggerMode !== 'none' ? cardMembers : [])
+      && (editingProduct?.bonusCardReserveSets || 0) === (bonusCardTriggerMode !== 'none' ? bonusCardReserveSets : 0);
     const commonProductFields: Omit<Product, 'id' | 'title' | 'price' | 'originalPrice' | 'krwPrice' | 'jpyPrice' | 'targetUnits' | 'memberOptions'> = {
       ...(editingProduct || {} as Product),
       artist,
       campaign: campaign.trim() || '10th_Anniversary',
       category,
       status: editingProduct?.status || 'active',
-      deadline,
+      deadline: undefined,
       unpublishAt: unpublishAt || null,
       archived: editingProduct?.archived || false,
       currentUnits: editingProduct?.currentUnits || 0,
-      imageUrl: primaryImage,
-      gallery: galleryImages,
+      imageUrl: primaryProductImages[0] || '',
+      gallery: primaryProductImages,
+      listingImageUrl: primaryImage,
+      listingGallery: galleryImages,
       pobDetail,
       description,
       releaseDateText,
@@ -397,19 +651,38 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       isHot,
       isOfficialLicense: true,
       paymentMethod,
+      bonusCardTriggerMode,
+      bonusCardAllocation: bonusCardSettingsUnchanged ? editingProduct?.bonusCardAllocation : undefined,
+      bonusCardRewardProductIds: bonusCardTriggerMode === 'quantity' ? bonusCardRewardProductIds.filter(id => productDrafts.some(item => item.id === id)) : undefined,
+      bonusCardQuantityStep: bonusCardTriggerMode === 'quantity' ? bonusCardQuantityStep : undefined,
+      bonusCardQuantityAward: bonusCardTriggerMode === 'quantity' ? bonusCardQuantityAward : undefined,
+      bonusCardThreshold: bonusCardTriggerMode === 'spend' ? bonusCardThreshold : undefined,
+      bonusCardThresholdCurrency: bonusCardTriggerMode === 'spend' ? bonusCardThresholdCurrency : undefined,
+      bonusCardSetSize: bonusCardTriggerMode !== 'none' ? bonusCardSetSize : undefined,
+      bonusCardMembers: bonusCardTriggerMode !== 'none' ? cardMembers : undefined,
+      bonusCardReserveSets: bonusCardTriggerMode !== 'none' ? bonusCardReserveSets : 0,
+      deductShippingToSecondPayment,
+    };
+
+    const getItemImages = (item: typeof productDrafts[number]) => {
+      return {
+        imageUrl: item.galleryImages[0] || primaryImage,
+        gallery: item.galleryImages,
+        variantImages: undefined,
+      };
     };
 
     if (isEditingGroup && editingProducts && onUpdateProduct) {
       const listingGroupId = editingProducts[0].listingGroupId || `group-${Date.now()}`;
-      const groupUpdates = productDrafts.flatMap((item, index) => {
-        const product = index === 0
-          ? editingProducts[0]
-          : editingProducts.find(existing => existing.id === item.id);
+      const groupUpdates = productDrafts.flatMap(item => {
+        const product = editingProducts.find(existing => existing.id === item.id);
         if (!product) return [];
         return [{
         ...product,
         ...commonProductFields,
+        ...getItemImages(item),
         listingGroupId,
+        listingOrder: listingOrderById.get(item.id) ?? productDrafts.indexOf(item),
         id: product.id,
         title: item.title.trim(),
         price: Number(item.price),
@@ -417,9 +690,14 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
         krwPrice: item.krwPrice ? Number(item.krwPrice) : undefined,
         jpyPrice: item.jpyPrice ? Number(item.jpyPrice) : undefined,
         purchaseLimit: item.purchaseLimit,
+        stockLimit: item.stockLimit,
+        memberStockLimits: item.memberStockLimits,
         currentUnits: product.currentUnits,
         targetUnits: Number(targetUnits) || 50,
-        memberOptions: item.canChooseMember ? item.memberOptionsText.split(/[,，\n]/).map(member => member.trim()).filter(Boolean) : [],
+        memberOptions: item.is_random_item || item.canChooseMember ? parseMemberOptions(item.memberOptionsText) : [],
+        is_random_item: item.is_random_item,
+        set_size: item.set_size,
+        bonusCardEligible: item.bonusCardEligible,
         status: product.status,
         archived: product.archived,
         }];
@@ -433,24 +711,37 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
         }
       }
       const existingIds = new Set(editingProducts.map(product => product.id));
-      const newProducts = productDrafts.slice(1).filter(item => !existingIds.has(item.id));
+      const newProducts = productDrafts.filter(item => !existingIds.has(item.id));
       for (const [index, item] of newProducts.entries()) {
         const product: Product = {
           ...commonProductFields,
+          ...getItemImages(item),
           listingGroupId,
-          id: `prod-${Date.now()}-${index + 1}`,
+          listingOrder: listingOrderById.get(item.id) ?? productDrafts.indexOf(item),
+          id: item.id,
           title: item.title.trim(),
           price: Number(item.price),
           originalPrice: Math.round(Number(item.price) * 1.15),
           krwPrice: item.krwPrice ? Number(item.krwPrice) : undefined,
           jpyPrice: item.jpyPrice ? Number(item.jpyPrice) : undefined,
           purchaseLimit: item.purchaseLimit,
+          stockLimit: item.stockLimit,
+          memberStockLimits: item.memberStockLimits,
           targetUnits: Number(targetUnits) || 50,
-          memberOptions: item.canChooseMember ? item.memberOptionsText.split(/[,，\n]/).map(member => member.trim()).filter(Boolean) : [],
+          memberOptions: item.is_random_item || item.canChooseMember ? parseMemberOptions(item.memberOptionsText) : [],
+          is_random_item: item.is_random_item,
+          set_size: item.set_size,
+          bonusCardEligible: item.bonusCardEligible,
         };
         const saved = await onAddProduct(product);
         if (!saved) {
           setSubmitError(`新增第 ${index + 1} 項商品失敗；已完成的團務更新仍保留，請至後台確認後再重試。`);
+          return;
+        }
+      }
+      if (removedExistingProductIds.length) {
+        if (!onArchiveProducts || !(await onArchiveProducts(removedExistingProductIds))) {
+          setSubmitError('團務商品已更新，但移除商品下架失敗；請重新進入編輯確認商品狀態。');
           return;
         }
       }
@@ -464,16 +755,23 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     const listingGroupId = editingProduct?.listingGroupId || `group-${now}`;
     const productsToPublish: Product[] = productDrafts.map((item, index) => ({
         ...commonProductFields,
+        ...getItemImages(item),
         listingGroupId,
-        id: index === 0 && editingProduct ? editingProduct.id : `prod-${now}-${index + 1}`,
+        listingOrder: listingOrderById.get(item.id) ?? index,
+        id: item.id,
         title: item.title.trim(),
         price: Number(item.price),
         originalPrice: Math.round(Number(item.price) * 1.15),
         krwPrice: item.krwPrice ? Number(item.krwPrice) : undefined,
         jpyPrice: item.jpyPrice ? Number(item.jpyPrice) : undefined,
         purchaseLimit: item.purchaseLimit,
+        stockLimit: item.stockLimit,
+        memberStockLimits: item.memberStockLimits,
         targetUnits: Number(targetUnits) || 50,
-        memberOptions: item.canChooseMember ? item.memberOptionsText.split(/[,，\n]/).map(member => member.trim()).filter(Boolean) : [],
+        memberOptions: item.is_random_item || item.canChooseMember ? parseMemberOptions(item.memberOptionsText) : [],
+        is_random_item: item.is_random_item,
+        set_size: item.set_size,
+        bonusCardEligible: item.bonusCardEligible,
       }));
 
     for (const [index, product] of productsToPublish.entries()) {
@@ -504,7 +802,6 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
           tag="權限管制"
           actionText="← 前往會員中心"
           onActionClick={() => onNavigate('login')}
-          onOpenShareModal={onOpenShare}
         />
 
         <div className="max-w-2xl mx-auto px-4 sm:px-6 py-12 text-center">
@@ -563,12 +860,11 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       <PageHeader
         title={editingProduct ? '編輯團務周邊介紹' : '開立全新官方周邊團務'}
         description={editingProduct
-          ? '一次更新團務共用介紹、圖片與設定，也可修改各商品內容。'
-          : '同一團務可一次上架多款不同售價商品，個別設定是否開放選擇團員，並共用活動介紹與圖片。'}
+          ? '一次更新團務共用介紹與設定，也可修改各商品內容及專屬圖片。'
+          : '同一團務可一次上架多款不同售價商品；每個商品有自己的圖片，團員規格共用該商品圖片。'}
         tag={editingProduct ? '管理員 · 編輯團務' : '管理員 · 新增周邊'}
         actionText="← 返回後台面板"
         onActionClick={() => onNavigate('admin')}
-        onOpenShareModal={onOpenShare}
       />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -604,8 +900,8 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
               </div>
             )}
 
-              <form onSubmit={handleSubmit} className="space-y-5">
-                {submitError && <p role="alert" className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold">{submitError}</p>}
+              <form noValidate onSubmit={handleSubmit} className="space-y-5">
+                {submitError && <p role="alert" data-product-submit-error className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold">{submitError}</p>}
               {/* TWO-LEVEL HIERARCHY: Artist (Level 1) & Campaign (Level 2) */}
               <div className="p-4 bg-rose-50/50 rounded-2xl border border-rose-100 space-y-3">
                 <div className="flex items-center justify-between">
@@ -617,17 +913,19 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                     Strict Hierarchy
                   </span>
                 </div>
-                
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-bold text-slate-800 block mb-1">
                       藝人團體 (Artist) <span className="text-rose-500">*</span>
                     </label>
                     <select
+                      required
                       value={artist}
                       onChange={e => setArtist(e.target.value as Artist)}
                       className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-rose-500 font-bold text-slate-900"
                     >
+                      <option value="">請選擇藝人團體</option>
                       {editingProduct && !activeGroups.some(group => group.name === editingProduct.artist) && (
                         <option value={editingProduct.artist}>{editingProduct.artist}（已停用）</option>
                       )}
@@ -683,10 +981,12 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                     商品類別 <span className="text-rose-500">*</span>
                   </label>
                   <select
+                    required
                     value={category}
                     onChange={e => setCategory(e.target.value as ProductCategory)}
                     className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-rose-500 font-medium"
                   >
+                    <option value="">請選擇商品類別</option>
                     <option value="手燈/應援物">手燈 / 應援物</option>
                     <option value="演唱會/巡迴周邊">演唱會 / 巡迴周邊</option>
                     <option value="回歸專輯與特典">回歸專輯與通路特典</option>
@@ -697,6 +997,39 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                 </div>
               </div>
 
+              <label className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4 text-xs font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deductShippingToSecondPayment}
+                  onChange={event => setDeductShippingToSecondPayment(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded text-rose-600 focus:ring-rose-500"
+                />
+                <span>
+                  本團商品定價已含運費（所有訂單自動扣 $20 轉為二補運費）
+                  <span className="mt-1 block text-[10px] font-normal text-slate-500">此設定套用於本團所有商品；買家結帳時每筆訂單扣一次，並列入二補金額。</span>
+                </span>
+              </label>
+
+              <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 space-y-3">
+                <div><h4 className="text-sm font-bold text-amber-950">官方特典／滿額贈卡設定</h4><p className="mt-1 text-[11px] text-amber-900/70">此規則只套用於目前 Artist + Campaign；庫存與分配結果可於訂單管理輸入及執行。</p></div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {([['none', '不啟用'], ['spend', '依消費金額累計（滿額贈）'], ['quantity', '依指定商品數量累計']] as const).map(([mode, label]) => <button key={mode} type="button" onClick={() => setBonusCardTriggerMode(mode)} className={`rounded-xl border px-3 py-2 text-xs font-bold ${bonusCardTriggerMode === mode ? 'border-rose-400 bg-white text-rose-700 ring-1 ring-rose-200' : 'border-amber-200 bg-white/70 text-slate-600'}`}>{label}</button>)}
+                </div>
+                {bonusCardTriggerMode === 'spend' && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="text-[11px] font-semibold text-slate-700"><label htmlFor="bonus-card-currency">滿額門檻幣別</label><select id="bonus-card-currency" value={bonusCardThresholdCurrency} onChange={event => setBonusCardThresholdCurrency(event.target.value as Product['bonusCardThresholdCurrency'])} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"><option value="TWD">新台幣（NT$）</option><option value="KRW">韓幣（₩）</option><option value="JPY">日幣（¥）</option></select></div>
+                  <label className="text-[11px] font-semibold text-slate-700">每滿金額<input type="number" min={1} step={1} value={bonusCardThreshold || ''} onChange={event => setBonusCardThreshold(Number(event.target.value) || 0)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label>
+                </div>}
+                {bonusCardTriggerMode === 'quantity' && <div className="space-y-2">
+                  <p className="text-[11px] font-semibold text-slate-700">指定可享特典的商品（可多選）</p>
+                  <div className="grid gap-2 sm:grid-cols-2">{[{ id: primaryProductId, title }, ...additionalProducts].map(item => <label key={item.id} className="flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={bonusCardRewardProductIds.includes(item.id)} onChange={event => setBonusCardRewardProductIds(current => event.target.checked ? [...new Set([...current, item.id])] : current.filter(id => id !== item.id))} className="rounded border-amber-400 text-rose-600" /><span>{item.title.trim() || '未命名商品'}</span></label>)}</div>
+                  <div className="grid grid-cols-2 gap-3"><label className="text-[11px] font-semibold text-slate-700">每購買幾件<input type="number" min={1} step={1} value={bonusCardQuantityStep} onChange={event => setBonusCardQuantityStep(Number(event.target.value) || 1)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label><label className="text-[11px] font-semibold text-slate-700">贈送張數<input type="number" min={1} step={1} value={bonusCardQuantityAward} onChange={event => setBonusCardQuantityAward(Number(event.target.value) || 1)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label></div>
+                </div>}
+                {bonusCardTriggerMode !== 'none' && <>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-[11px] font-semibold text-slate-700">完整一套張數<input type="number" min={1} step={1} value={bonusCardSetSize} onChange={event => setBonusCardSetSize(Number(event.target.value) || 1)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label><label className="text-[11px] font-semibold text-slate-700">預留販售套數<input type="number" min={0} step={1} value={bonusCardReserveSets} onChange={event => setBonusCardReserveSets(Number(event.target.value) || 0)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label></div>
+                  <label className="block text-[11px] font-semibold text-slate-700">特典卡成員名單<input type="text" value={bonusCardMembersText} onChange={event => setBonusCardMembersText(event.target.value)} placeholder="娜璉、定延、桃、紗、效、南、多、彩、瑜" className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /><span className="mt-1 block text-[10px] text-slate-500">以逗號或頓號分隔，必須與一套張數相同且不能重複。</span></label>
+                </>}
+              </section>
+
               {/* Each row is a sellable item under the same campaign. */}
               <section className="p-4 rounded-2xl border border-rose-200 bg-rose-50/40 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -706,8 +1039,23 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                   </div>
                   <button type="button" onClick={handleAddAdditionalProduct} className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50"><Plus className="w-3.5 h-3.5" />新增同團商品</button>
                 </div>
+                {listingOrderIds.length > 1 && <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <p className="mb-2 text-[11px] font-bold text-slate-700">前台品項顯示順序</p>
+                  <div className="space-y-1.5">
+                    {listingOrderIds.map((id, orderIndex) => {
+                      const itemTitle = id === primaryProductId ? title : additionalProducts.find(item => item.id === id)?.title;
+                      return <div key={id} className="flex items-center gap-2 rounded-lg bg-slate-50 px-2 py-1.5 text-xs">
+                        <span className="w-5 shrink-0 text-center font-mono font-bold text-slate-500">{orderIndex + 1}</span>
+                        <span className="min-w-0 flex-1 break-words text-slate-700">{itemTitle?.trim() || '未命名商品'}</span>
+                        <button type="button" onClick={() => moveListingProduct(id, -1)} disabled={orderIndex === 0} aria-label={`將${itemTitle || '商品'}往前移`} className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 disabled:opacity-30"><ArrowUp className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => moveListingProduct(id, 1)} disabled={orderIndex === listingOrderIds.length - 1} aria-label={`將${itemTitle || '商品'}往後移`} className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 disabled:opacity-30"><ArrowDown className="h-3.5 w-3.5" /></button>
+                      </div>;
+                    })}
+                  </div>
+                  <p className="mt-2 text-[10px] text-slate-500">使用上下箭頭調整，儲存團務後會同步更新前台順序。</p>
+                </div>}
                 {[
-                  { id: 'primary', title, price, krwPrice, jpyPrice, purchaseLimit, canChooseMember, memberOptionsText, primary: true },
+                  { id: primaryProductId, title, price, krwPrice, jpyPrice, purchaseLimit, stockLimit, memberStockLimits, canChooseMember, memberOptionsText, is_random_item: isRandomItem, set_size: randomSetSize, bonusCardEligible: primaryBonusEligible, galleryImages: primaryProductImages, primary: true },
                   ...additionalProducts.map(item => ({ ...item, primary: false, existing: Boolean(editingProducts?.some(product => product.id === item.id)) })),
                 ].map((item, index) => {
                   const updateItem = (updates: Partial<AdditionalProductDraft>) => {
@@ -717,15 +1065,21 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                       if (updates.krwPrice !== undefined) setKrwPrice(updates.krwPrice);
                       if (updates.jpyPrice !== undefined) setJpyPrice(updates.jpyPrice);
                       if (updates.purchaseLimit !== undefined || 'purchaseLimit' in updates) setPurchaseLimit(updates.purchaseLimit);
+                      if (updates.stockLimit !== undefined || 'stockLimit' in updates) setStockLimit(updates.stockLimit);
+                      if (updates.memberStockLimits !== undefined) setMemberStockLimits(updates.memberStockLimits);
+                      if (updates.is_random_item !== undefined) setIsRandomItem(updates.is_random_item);
+                      if (updates.set_size !== undefined) setRandomSetSize(updates.set_size);
+                      if (updates.bonusCardEligible !== undefined) setPrimaryBonusEligible(updates.bonusCardEligible);
                       if (updates.canChooseMember !== undefined) setCanChooseMember(updates.canChooseMember);
                       if (updates.memberOptionsText !== undefined) setMemberOptionsText(updates.memberOptionsText);
+                      if (updates.galleryImages !== undefined) setPrimaryProductImages(updates.galleryImages);
                     } else {
                       handleUpdateAdditionalProduct(item.id, updates);
                     }
                   };
                   return (
                     <article key={item.id} className="p-4 bg-white rounded-2xl border border-slate-200 space-y-3">
-                      <div className="flex items-center justify-between"><h5 className="text-xs font-bold text-slate-800">商品 {index + 1}</h5>{!item.primary && (!isEditingGroup || !item.existing) && <button type="button" onClick={() => handleRemoveAdditionalProduct(item.id)} className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" aria-label={`刪除商品 ${index + 1}`}><Trash2 className="w-4 h-4" /></button>}</div>
+                      <div className="flex items-center justify-between"><h5 className="text-xs font-bold text-slate-800">商品 {index + 1}</h5>{(item.primary ? isEditingGroup && additionalProducts.length > 0 : !isEditingGroup || !item.existing || additionalProducts.length > 0) && <button type="button" onClick={() => isEditingGroup ? handleRemoveGroupProduct(item.id) : handleRemoveAdditionalProduct(item.id)} className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" aria-label={`刪除商品 ${index + 1}`}><Trash2 className="w-4 h-4" /></button>}</div>
                       <label className="block text-[11px] font-semibold text-slate-600">商品名稱 <span className="text-rose-500">*</span><input required type="text" value={item.title} onChange={event => updateItem({ title: event.target.value })} placeholder="例如：專輯 A Ver.、應援毛巾" className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-rose-500" /></label>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <label className="block text-[11px] font-semibold text-slate-600">台幣售價（結帳使用）<span className="text-rose-500">*</span><div className="relative mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-rose-600">NT$</span><input required type="number" min={1} value={item.price || ''} onChange={event => updateItem({ price: Number(event.target.value) })} placeholder="1,280" className="w-full pl-11 pr-3 py-2.5 text-sm font-mono rounded-xl border border-rose-300 focus:outline-rose-500" /></div></label>
@@ -733,14 +1087,43 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                         <label className="block text-[11px] font-semibold text-slate-600">日圓售價（選填）<div className="relative mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">¥</span><input type="number" min={0} value={item.jpyPrice || ''} onChange={event => updateItem({ jpyPrice: Number(event.target.value) })} placeholder="選填" className="w-full pl-8 pr-3 py-2.5 text-sm font-mono rounded-xl border border-slate-300 focus:outline-rose-500" /></div></label>
                       </div>
                       <label className="block text-[11px] font-semibold text-slate-600">限購數量（選填）<input type="number" min={1} step={1} value={item.purchaseLimit ?? ''} onChange={event => updateItem({ purchaseLimit: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="不限制" className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-rose-500" /><span className="mt-1 block text-[10px] text-slate-400">留空代表不限購；設定後每位會員每筆訂單最多購買此數量。</span></label>
-                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={item.canChooseMember} onChange={event => updateItem({ canChooseMember: event.target.checked })} className="rounded text-rose-600 focus:ring-rose-500 w-4 h-4" />這個商品開放選擇團員</label>
-                      {item.canChooseMember && <label className="block text-[11px] font-semibold text-slate-600">此商品可選團員 <span className="text-rose-500">*</span><input required type="text" value={item.memberOptionsText} onChange={event => updateItem({ memberOptionsText: event.target.value })} placeholder="輸入團員名稱，以逗號分隔" className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-rose-500" /><span className="block mt-1 text-[10px] text-slate-400">例如：娜璉、定延、Momo、Sana</span></label>}
+                      <label className="block text-[11px] font-semibold text-slate-600">限量數量（選填）<input type="number" min={1} step={1} value={item.stockLimit ?? ''} onChange={event => updateItem({ stockLimit: event.target.value === '' ? undefined : Number(event.target.value) })} placeholder="不限制" className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-rose-500" /><span className="mt-1 block text-[10px] text-slate-400">設定商品總可購買數量；已成立且未取消的訂單會占用數量，售完後停止選購。</span></label>
+                      <div className="flex flex-wrap gap-x-5 gap-y-2">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={item.bonusCardEligible} onChange={event => updateItem({ bonusCardEligible: event.target.checked })} className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4" />此商品金額計入滿額贈卡</label>
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={item.is_random_item} onChange={event => updateItem({ is_random_item: event.target.checked, ...(event.target.checked ? { canChooseMember: false } : {}) })} className="rounded text-violet-600 focus:ring-violet-500 w-4 h-4" />此為隨機商品（需代拆／志願序）</label>
+                      </div>
+                      {item.is_random_item && <>
+                        <label className="block text-[11px] font-semibold text-slate-600">完整一套數量<input type="number" min={1} step={1} value={item.set_size} onChange={event => updateItem({ set_size: Number(event.target.value) || 1 })} className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-violet-300 focus:outline-violet-500" /><span className="mt-1 block text-[10px] text-slate-400">填入完整套組的成員數；買家可排序志願供代拆參考，但不保證拿到指定成員。</span></label>
+                        <label className="block text-[11px] font-semibold text-slate-600">隨機商品志願成員名單 <span className="text-rose-500">*</span><input required type="text" value={item.memberOptionsText} onChange={event => updateItem({ memberOptionsText: event.target.value })} placeholder="輸入成員名稱，以逗號分隔" className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-violet-300 focus:outline-violet-500" /><span className="block mt-1 text-[10px] text-slate-400">名單只供買家填寫代拆志願與後台配貨參考，不會讓買家指定商品成員。</span></label>
+                      </>}
+                      {!item.is_random_item && <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={item.canChooseMember} onChange={event => updateItem({ canChooseMember: event.target.checked })} className="rounded text-rose-600 focus:ring-rose-500 w-4 h-4" />這個商品開放選擇團員</label>}
+                      {!item.primary && <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-bold text-slate-700">「{item.title || `商品 ${index + 1}`}」專屬圖片 <span className="text-rose-500">*</span><span className="ml-2 font-normal text-slate-500">拖曳左上角握把排序，第一張為主圖</span></span><label className="cursor-pointer rounded-lg bg-slate-900 px-3 py-2 text-[10px] font-bold text-white">上傳圖片<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple className="sr-only" onChange={event => void handleAdditionalImagesSelected(item.id, event)} /></label></div>
+                        {item.galleryImages.length > 0 ? <div className="flex flex-wrap gap-2">{item.galleryImages.map((image, imageIndex) => <div key={`${image}-${imageIndex}`} data-product-image-group={item.id} data-product-image-index={imageIndex} className="group relative h-16 w-16 overflow-hidden rounded-lg border border-slate-200 bg-white cursor-grab active:cursor-grabbing"><img src={getProductThumbnailUrl(image)} alt={`${item.title} 圖片 ${imageIndex + 1}`} draggable={false} loading="lazy" decoding="async" className="h-full w-full object-cover" />{imageIndex === 0 ? <span className="absolute inset-x-0 bottom-0 bg-rose-600/90 py-0.5 text-center text-[8px] font-bold text-white">主圖</span> : <button type="button" onClick={() => updateItem({ galleryImages: [image, ...item.galleryImages.filter((_, idx) => idx !== imageIndex)] })} className="absolute inset-x-0 bottom-0 bg-slate-900/80 py-0.5 text-center text-[8px] font-bold text-white">設為主圖</button>}<button type="button" onClick={event => event.stopPropagation()} onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={event => { event.preventDefault(); event.stopPropagation(); const target = event.currentTarget.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest('[data-product-image-group]') as HTMLElement | null; const toIndex = Number(target?.dataset.productImageIndex); if (target?.dataset.productImageGroup === item.id && Number.isInteger(toIndex)) handleReorderProductImages(item.id, false, imageIndex, toIndex); }} className="absolute left-0.5 top-0.5 rounded-md bg-slate-950/85 p-1.5 text-white shadow touch-none cursor-grab" aria-label={`拖曳第 ${imageIndex + 1} 張圖片排序`} title="按住並拖曳換位"><GripVertical className="h-4 w-4" /></button><button type="button" onClick={() => updateItem({ galleryImages: item.galleryImages.filter((_, idx) => idx !== imageIndex) })} className="absolute right-0.5 top-0.5 rounded bg-black/60 p-0.5 text-white" aria-label={`刪除${item.title}圖片 ${imageIndex + 1}`}><X className="h-3 w-3" /></button></div>)}</div> : <p className="text-[10px] text-slate-500">請上傳屬於此商品的圖片。</p>}
+                      </div>}
+                      {!item.is_random_item && item.canChooseMember && <label className="block text-[11px] font-semibold text-slate-600">此商品可選團員 <span className="text-rose-500">*</span><input required type="text" value={item.memberOptionsText} onChange={event => updateItem({ memberOptionsText: event.target.value })} placeholder="輸入團員名稱，以逗號分隔" className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-rose-500" /><span className="block mt-1 text-[10px] text-slate-400">例如：娜璉、定延、Momo、Sana</span></label>}
+                      {item.canChooseMember && parseMemberOptions(item.memberOptionsText).length > 0 && <div className="rounded-xl border border-slate-200 bg-slate-50 p-2">
+                        <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                          <span className="text-[10px] font-bold text-slate-700">成員款限量（選填）</span>
+                          <span className="text-[9px] text-slate-400">留空代表不限量；售完後該成員款無法選購。</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6">
+                          {parseMemberOptions(item.memberOptionsText).map(member => <label key={`${item.id}-${member}`} className="min-w-0 rounded-lg border border-slate-200 bg-white p-1.5 text-[10px] font-semibold text-slate-600">
+                            <span className="mb-0.5 block truncate">{member}</span>
+                            <input type="number" min={1} step={1} value={item.memberStockLimits?.[member] ?? ''} onChange={event => updateItem({ memberStockLimits: { ...(item.memberStockLimits || {}), [member]: event.target.value === '' ? undefined : Number(event.target.value) } })} placeholder="不限" aria-label={`${member}限量`} className="w-full rounded-md border border-slate-300 px-1.5 py-1 text-xs focus:outline-rose-500" />
+                          </label>)}
+                        </div>
+                      </div>}
+                      {item.primary && <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-bold text-slate-700">「{item.title || `商品 ${index + 1}`}」專屬圖片 <span className="text-rose-500">*</span><span className="ml-2 font-normal text-slate-500">拖曳左上角握把排序，第一張為主圖</span></span><label className={`rounded-lg bg-slate-900 px-3 py-2 text-[10px] font-bold text-white ${isUploadingImages || primaryProductImages.length >= 12 ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>{isUploadingImages ? '上傳中' : '上傳圖片'}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple disabled={isUploadingImages || primaryProductImages.length >= 12} className="sr-only" onChange={handlePrimaryProductImagesSelected} /></label></div>
+                        {primaryProductImages.length > 0 ? <div className="flex flex-wrap gap-2">{primaryProductImages.map((image, imageIndex) => <div key={`${image}-${imageIndex}`} data-product-image-group={item.id} data-product-image-index={imageIndex} className="group relative h-16 w-16 overflow-hidden rounded-lg border border-slate-200 bg-white cursor-grab active:cursor-grabbing"><img src={image} alt={`${item.title} 圖片 ${imageIndex + 1}`} draggable={false} className="h-full w-full object-cover" />{imageIndex === 0 ? <span className="absolute inset-x-0 bottom-0 bg-rose-600/90 py-0.5 text-center text-[8px] font-bold text-white">主圖</span> : <button type="button" onClick={() => updateItem({ galleryImages: [image, ...primaryProductImages.filter((_, idx) => idx !== imageIndex)] })} className="absolute inset-x-0 bottom-0 bg-slate-900/80 py-0.5 text-center text-[8px] font-bold text-white">設為主圖</button>}<button type="button" onClick={event => event.stopPropagation()} onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={event => { event.preventDefault(); event.stopPropagation(); const target = event.currentTarget.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest('[data-product-image-group]') as HTMLElement | null; const toIndex = Number(target?.dataset.productImageIndex); if (target?.dataset.productImageGroup === item.id && Number.isInteger(toIndex)) handleReorderProductImages(item.id, true, imageIndex, toIndex); }} className="absolute left-0.5 top-0.5 rounded-md bg-slate-950/85 p-1.5 text-white shadow touch-none cursor-grab" aria-label={`拖曳第 ${imageIndex + 1} 張圖片排序`} title="按住並拖曳換位"><GripVertical className="h-4 w-4" /></button><button type="button" onClick={() => updateItem({ galleryImages: primaryProductImages.filter((_, idx) => idx !== imageIndex) })} className="absolute right-0.5 top-0.5 rounded bg-black/60 p-0.5 text-white" aria-label={`刪除${item.title}圖片 ${imageIndex + 1}`}><X className="h-3 w-3" /></button></div>)}</div> : <p className="text-[10px] text-slate-500">請上傳屬於此商品的圖片。</p>}
+                      </div>}
                     </article>
                   );
                 })}
               </section>
 
-              {/* PAYMENT METHOD SELECTION (Requirement 2: 付款方式共3種) */}
+              {/* PAYMENT METHOD SELECTION */}
               <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
@@ -752,23 +1135,19 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
 
                 <div className="space-y-2">
                   <select
+                    required
                     value={paymentMethod}
                     onChange={e => setPaymentMethod(e.target.value)}
                     className="w-full px-3 py-2.5 text-xs sm:text-sm font-bold rounded-xl border border-slate-300 bg-white focus:outline-rose-500 text-slate-900 cursor-pointer"
                   >
-                    <option value="全支付(389)11016053741860">全支付(389)11016053741860</option>
+                    <option value="">請選擇收款方式</option>
                     <option value="824 連線 111009346292">824 連線 111009346292</option>
-                    <option value="396 街口 901131004">396 街口 901131004</option>
+                    <option value="391 一卡通 0000002518629057">391 一卡通 0000002518629057</option>
+                    <option value="(396)街口901131004">(396)街口901131004</option>
                   </select>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div className="grid grid-cols-3 gap-1.5 pt-1 sm:gap-2.5">
                     {[
-                      {
-                        name: '全支付',
-                        val: '全支付(389)11016053741860',
-                        sub: '全支付 (代碼 389)',
-                        color: 'from-amber-50 to-orange-50 border-amber-200 text-amber-900'
-                      },
                       {
                         name: '824 連線',
                         val: '824 連線 111009346292',
@@ -776,34 +1155,40 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                         color: 'from-emerald-50 to-teal-50 border-emerald-200 text-emerald-900'
                       },
                       {
-                        name: '396 街口',
-                        val: '396 街口 901131004',
-                        sub: '街口支付 (代碼 396)',
+                        name: '391 一卡通',
+                        val: '391 一卡通 0000002518629057',
+                        sub: '一卡通 (代碼 391)',
                         color: 'from-rose-50 to-red-50 border-rose-200 text-rose-900'
+                      },
+                      {
+                        name: '(396) 街口支付',
+                        val: '(396)街口901131004',
+                        sub: '街口支付 (代碼 396)',
+                        color: 'from-orange-50 to-amber-50 border-orange-200 text-orange-900'
                       }
                     ].map((item) => (
                       <button
                         key={item.val}
                         type="button"
                         onClick={() => setPaymentMethod(item.val)}
-                        className={`p-3 rounded-xl border text-left transition-all relative ${
+                        className={`min-w-0 p-2 sm:p-3 rounded-xl border text-left transition-all relative ${
                           paymentMethod === item.val
                             ? 'border-rose-500 bg-white ring-2 ring-rose-200 shadow-xs'
                             : 'border-slate-200 bg-white/80 hover:bg-white text-slate-600'
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-slate-900">{item.name}</span>
+                          <span className="min-w-0 truncate text-[10px] font-bold text-slate-900 sm:text-xs">{item.name}</span>
                           {paymentMethod === item.val && (
-                            <span className="w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px]">
+                            <span className="ml-1 h-3.5 w-3.5 shrink-0 rounded-full bg-rose-600 text-white flex items-center justify-center text-[9px] sm:h-4 sm:w-4 sm:text-[10px]">
                               ✓
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] font-mono text-slate-700 font-semibold mt-1 truncate">
+                        <div className="mt-1 break-all font-mono text-[9px] font-semibold leading-tight text-slate-700 sm:text-[11px]">
                           {item.val}
                         </div>
-                        <div className="text-[10px] text-slate-400 mt-0.5">{item.sub}</div>
+                        <div className="mt-0.5 text-[8px] leading-tight text-slate-400 sm:text-[10px]">{item.sub}</div>
                       </button>
                     ))}
                   </div>
@@ -825,14 +1210,13 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                 />
               </div>
 
-              {/* MULTI-IMAGE UPLOAD & GALLERY SECTION */}
               <div className="space-y-3 p-4 bg-slate-50/80 rounded-2xl border border-slate-200">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                     <ImageIcon className="w-4 h-4 text-rose-500" />
-                    <span>商品多圖上傳與圖庫 (已加入 {galleryImages.length} 張圖片)</span>
+                    <span>團務主圖與細節圖 (已加入 {galleryImages.length} 張)</span>
                   </label>
-                  <span className="text-[11px] text-slate-500">拖曳縮圖排序；第一張為主圖</span>
+                  <span className="text-[11px] text-slate-500">此圖片會顯示在周邊介紹團務卡片；拖曳排序，第一張為主圖</span>
                 </div>
 
                 {/* Upload image files directly from this device */}
@@ -862,6 +1246,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                   {galleryImages.map((img, idx) => (
                     <div
                       key={idx}
+                      data-gallery-index={idx}
                       draggable={galleryImages.length > 1}
                       onDragStart={event => {
                         setDraggedImageIndex(idx);
@@ -884,21 +1269,46 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                       } ${draggedImageIndex === idx ? 'opacity-40' : ''}`}
                       onClick={() => setActivePreviewIndex(idx)}
                     >
-                      <img 
+                      <img
                         src={img}
-                        alt={`thumb-${idx}`} 
+                        alt={`thumb-${idx}`}
                         draggable={false}
                         className="w-full h-full object-cover"
                         referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
                       />
                       {idx === 0 && (
                         <span className="absolute top-1 left-1 bg-rose-600 text-white text-[9px] px-1 py-0.2 rounded font-bold">
                           主圖
                         </span>
                       )}
-                      <span className="absolute bottom-1 left-1 p-1 bg-black/50 text-white rounded opacity-0 group-hover:opacity-100 transition-opacity" aria-label="拖曳排序">
+                      <button
+                        type="button"
+                        onClick={event => event.stopPropagation()}
+                        onPointerDown={event => {
+                          if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+                          event.stopPropagation();
+                          setDraggedImageIndex(idx);
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                        }}
+                        onPointerUp={event => {
+                          if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+                          event.stopPropagation();
+                          const target = event.currentTarget.ownerDocument
+                            .elementFromPoint(event.clientX, event.clientY)
+                            ?.closest('[data-gallery-index]') as HTMLElement | null;
+                          const toIndex = Number(target?.dataset.galleryIndex);
+                          if (Number.isInteger(toIndex) && target) handleReorderGalleryImage(idx, toIndex);
+                          else setDraggedImageIndex(null);
+                        }}
+                        onPointerCancel={() => setDraggedImageIndex(null)}
+                        className="absolute bottom-1 left-1 p-1 bg-black/60 text-white rounded cursor-grab active:cursor-grabbing touch-none"
+                        aria-label={`拖曳第 ${idx + 1} 張圖片排序`}
+                        title="拖曳調整圖片順序"
+                      >
                         <GripVertical className="w-3 h-3" />
-                      </span>
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -916,7 +1326,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
               </div>
 
               {/* Description & dates */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">
                     官方出貨時間
@@ -926,17 +1336,6 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                     value={releaseDateText}
                     onChange={e => setReleaseDateText(e.target.value)}
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-rose-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    結單截止時間
-                  </label>
-                  <input
-                    type="text"
-                    value={deadline}
-                    onChange={e => setDeadline(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-rose-500 font-mono"
                   />
                 </div>
                 <div>
@@ -973,7 +1372,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
               </div>
 
               {/* Submit CTA */}
-              <div className="pt-3 border-t border-slate-100 flex items-center gap-3">
+              <div className="sticky bottom-2 z-30 -mx-2 flex items-center gap-3 border-t border-slate-100 bg-white/95 px-2 pb-2 pt-3 backdrop-blur-sm sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
                 <button
                   type="button"
                   onClick={() => onNavigate('admin')}
@@ -986,7 +1385,9 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                   className="flex-1 py-3 bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-md shadow-rose-200 flex items-center justify-center gap-2"
                 >
                   <span>{editingProduct
-                    ? (additionalProducts.length ? `更新商品並新增 ${additionalProducts.length} 款同團商品` : `儲存周邊介紹 (NT$ ${Number(price).toLocaleString()})`)
+                    ? (isEditingGroup
+                      ? `更新團務並儲存 ${additionalProducts.length + 1} 款商品`
+                      : additionalProducts.length ? `更新商品並新增 ${additionalProducts.length} 款同團商品` : `儲存周邊介紹 (NT$ ${Number(price).toLocaleString()})`)
                     : `建立 1 個團務（${additionalProducts.filter(item => item.title.trim() && item.price > 0).length + 1} 款可選商品）`}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
@@ -1001,7 +1402,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                 前台卡片即時預覽效果
               </span>
               <span className="text-xs text-rose-600 font-semibold bg-rose-50 px-2.5 py-0.5 rounded-full">
-                多圖展示中 ({galleryImages.length} 張)
+                團務主圖 ({galleryImages.length} 張)
               </span>
             </div>
 
@@ -1009,12 +1410,12 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
             <div className="bg-white rounded-2xl border border-slate-200 shadow-md overflow-hidden flex flex-col justify-between">
               <div>
                 <div className="relative aspect-square w-full bg-slate-100 overflow-hidden">
-                  <img
-                    src={galleryImages[activePreviewIndex] || galleryImages[0]}
-                    alt="Preview"
-                    className="w-full h-full object-cover transition-all duration-300"
-                    referrerPolicy="no-referrer"
-                  />
+                  {galleryImages.length > 0 ? <img
+                      src={galleryImages[activePreviewIndex] || galleryImages[0]}
+                      alt={`${campaign || '團務'} 主圖預覽`}
+                      className="w-full h-full object-cover transition-all duration-300"
+                      referrerPolicy="no-referrer"
+                    /> : <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-400"><ImageIcon className="h-10 w-10" /><span className="text-xs">上傳團務主圖後預覽</span></div>}
                   <div className="absolute top-2.5 left-2.5 flex flex-col gap-1">
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-900 shadow-xs">
                       {artist}
@@ -1042,7 +1443,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                           activePreviewIndex === idx ? 'border-rose-500' : 'border-transparent opacity-60 hover:opacity-100'
                         }`}
                       >
-                        <img src={img} alt="sub" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      <img src={img} alt="sub" className="w-full h-full object-cover" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                       </button>
                     ))}
                   </div>

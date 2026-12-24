@@ -1,21 +1,31 @@
 import React, { useState, useEffect } from 'react';
 import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight, ShieldCheck, Check, AlertCircle, Sparkles } from 'lucide-react';
-import { CartItem, Order, OrderItem, UserProfile } from '../types';
+import { CartItem, Order, OrderItem, Product, UserProfile, normalizeOfficialPaymentAccount } from '../types';
 import { BRAND_CONFIG } from '../data/mockData';
-import { generateOrderId, groupOrderItemsByCampaign, cleanPobDisplay } from '../utils/orderUtils';
+import { groupOrderItemsByCampaign } from '../utils/orderUtils';
+import { getProductImageForSelection, getProductThumbnailUrl } from '../utils/productImages';
+import { isProductAvailable } from '../lib/supabase';
+import { BonusCardMode, formatBonusCardChoice, getBonusCardChoice } from '../utils/bonusCards';
+
+const SHIPPING_ENHANCEMENT_OPTIONS = [
+  { value: 'none', label: '不需加購', fee: 0 },
+  { value: 'small', label: '加強－小', fee: 5 },
+  { value: 'medium', label: '加強－中', fee: 15 },
+  { value: 'large', label: '加強－大', fee: 20 },
+] as const;
 
 interface CartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   cartItems: CartItem[];
   onUpdateQuantity: (cartItemId: string, delta: number) => void;
+  onUpdateCartItem: (cartItemId: string, updates: Partial<CartItem>) => void;
   onRemoveItem: (cartItemId: string) => void;
   onClearCart: () => void;
   onCreateOrders: (orders: Order[], walletCreditApplied: number) => Promise<Order[] | null>;
-  onNavigateToOrder: (orderId: string) => void;
   onNavigateToLogin: () => void;
-  existingOrders?: Order[];
   currentUser?: UserProfile;
+  accountOrders?: Order[];
   walletBalance?: number;
 }
 
@@ -24,28 +34,31 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onClose,
   cartItems,
   onUpdateQuantity,
+  onUpdateCartItem,
   onRemoveItem,
   onClearCart,
   onCreateOrders,
-  onNavigateToOrder,
   onNavigateToLogin,
-  existingOrders = [],
   currentUser,
+  accountOrders = [],
   walletBalance = 0,
 }) => {
   const [step, setStep] = useState<'cart' | 'checkout' | 'success'>('cart');
 
   // Form Fields - 自動帶入會員資料 (Requirement 8)
-  const [customerName, setCustomerName] = useState(currentUser?.name || '');
-  const [socialNickname, setSocialNickname] = useState(currentUser?.socialNickname || '');
-  const [phone, setPhone] = useState(currentUser?.phone || '');
-  const [email, setEmail] = useState(currentUser?.email || '');
+  const [customerName, setCustomerName] = useState('');
+  const [socialNickname, setSocialNickname] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   
-  // Requirement 3: 預設志願順序選項留「不挑成員」及「自訂」
-  const [pobChoice, setPobChoice] = useState<'不挑成員' | '自訂'>('不挑成員');
-  const [customPobNotes, setCustomPobNotes] = useState('');
+  const [bonusCardPreferences, setBonusCardPreferences] = useState<Record<string, string[]>>({});
+  const [bonusCardModes, setBonusCardModes] = useState<Record<string, BonusCardMode>>({});
+  const [bonusCardNotes, setBonusCardNotes] = useState<Record<string, string>>({});
   
   const [paymentChoice, setPaymentChoice] = useState<'transfer' | 'cash_on_delivery'>('transfer');
+  const [shippingMethod, setShippingMethod] = useState<Order['shippingMethod'] | ''>('');
+  const [shippingEnhancementLevel, setShippingEnhancementLevel] = useState<(typeof SHIPPING_ENHANCEMENT_OPTIONS)[number]['value']>('none');
+  const [otherShippingMethod, setOtherShippingMethod] = useState('');
   const [bankLastFive, setBankLastFive] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
   const [agreedTerms, setAgreedTerms] = useState(true);
@@ -54,15 +67,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [useWalletCredit, setUseWalletCredit] = useState(false);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
-  // Sync user profile data when opening or when currentUser changes
+  // The drawer mounts while the app is still resolving the saved login session.
+  // Hydrate checkout fields when the actual signed-in member becomes available.
   useEffect(() => {
-    if (currentUser) {
-      if (!customerName) setCustomerName(currentUser.name || '');
-      if (!socialNickname) setSocialNickname(currentUser.socialNickname || '');
-      if (!phone) setPhone(currentUser.phone || '');
-      if (!email) setEmail(currentUser.email || '');
-    }
-  }, [currentUser]);
+    if (!currentUser?.isLoggedIn) return;
+    setCustomerName(currentUser.name || '');
+    setSocialNickname(currentUser.socialNickname || '');
+    setPhone(currentUser.phone || '');
+    setEmail(currentUser.email || '');
+  }, [
+    currentUser?.id,
+    currentUser?.isLoggedIn,
+    currentUser?.name,
+    currentUser?.socialNickname,
+    currentUser?.phone,
+    currentUser?.email,
+  ]);
 
   // Requirement 6: 確保重新開啟購物車或加選商品時，不卡在 success 頁面，正常顯示購物車品項
   useEffect(() => {
@@ -77,14 +97,83 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   // Calculations: 下單介面不需運費，只有全額付清 (Requirement 3)
   const subtotal = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const cartKrwTotal = cartItems.reduce((sum, item) => sum + (item.product.krwPrice || 0) * item.quantity, 0);
+  const cartJpyTotal = cartItems.reduce((sum, item) => sum + (item.product.jpyPrice || 0) * item.quantity, 0);
   const shippingFee = 0; // 不需運費
-  const walletCreditApplied = useWalletCredit ? Math.min(Math.max(walletBalance, 0), subtotal) : 0;
-  const finalTotal = subtotal - walletCreditApplied;
+  const campaignKey = (artist: string, campaign: string) => `${artist.trim().toLocaleLowerCase()}::${campaign.trim().toLocaleLowerCase()}`;
+  const shippingDeductionCampaignKeys = new Set(cartItems
+    .filter(item => item.product.deductShippingToSecondPayment)
+    .map(item => campaignKey(item.product.artist, item.product.campaign)));
+  const shippingDeductionTotal = shippingDeductionCampaignKeys.size * 20;
+  const shippingEnhancement = SHIPPING_ENHANCEMENT_OPTIONS.find(option => option.value === shippingEnhancementLevel) || SHIPPING_ENHANCEMENT_OPTIONS[0];
+  const shippingEnhancementFee = shippingEnhancement.fee;
+  const walletCreditApplied = useWalletCredit ? Math.min(Math.max(walletBalance, 0), Math.max(0, subtotal - shippingDeductionTotal + shippingEnhancementFee)) : 0;
+  const finalTotal = Math.max(0, subtotal - shippingDeductionTotal + shippingEnhancementFee - walletCreditApplied);
+  const hasUnavailableMemberOption = cartItems.some(item =>
+    Boolean(item.selectedMember && !item.product.memberOptions?.includes(item.selectedMember))
+  );
+  const hasClosedProduct = cartItems.some(item => !isProductAvailable(item.product));
 
-  const currentPaymentAccount = cartItems[0]?.product.paymentMethod || '全支付(389)11016053741860';
+  const currentPaymentAccount = normalizeOfficialPaymentAccount(cartItems[0]?.product.paymentMethod) || '391 一卡通 0000002518629057';
+  const memberOrders = accountOrders.filter(order =>
+    (currentUser?.email && order.email?.trim().toLowerCase() === currentUser.email.trim().toLowerCase())
+    || (currentUser?.phone && order.phone.replace(/\D/g, '') === currentUser.phone.replace(/\D/g, ''))
+  );
+  type BonusCampaignConfig = { key: string; artist: string; campaign: string; triggerMode: 'spend' | 'quantity'; threshold?: number; thresholdCurrency: NonNullable<Product['bonusCardThresholdCurrency']>; quantityStep: number; quantityAward: number; rewardProductIds: string[]; setSize: number; members: string[] };
+  const bonusCampaignMap = new Map<string, BonusCampaignConfig>();
+  cartItems.forEach(cartItem => {
+    const product = cartItem.product;
+    const triggerMode = product.bonusCardTriggerMode || (product.bonusCardThreshold ? 'spend' : 'none');
+    if (triggerMode === 'none') return;
+    const key = campaignKey(product.artist, product.campaign);
+    if (!bonusCampaignMap.has(key)) bonusCampaignMap.set(key, {
+      key,
+      artist: product.artist,
+      campaign: product.campaign,
+      triggerMode,
+      threshold: product.bonusCardThreshold,
+      thresholdCurrency: product.bonusCardThresholdCurrency || 'TWD',
+      quantityStep: product.bonusCardQuantityStep || 1,
+      quantityAward: product.bonusCardQuantityAward || 1,
+      rewardProductIds: product.bonusCardRewardProductIds || [],
+      setSize: product.bonusCardSetSize || product.bonusCardMembers?.length || 0,
+      members: product.bonusCardMembers || [],
+    });
+  });
+  const bonusCampaigns = Array.from(bonusCampaignMap.values()).map(config => {
+      const eligibleAmount = (item: { price: number; krwPrice?: number; jpyPrice?: number }) => {
+        if (config.thresholdCurrency === 'KRW') return item.krwPrice || 0;
+        if (config.thresholdCurrency === 'JPY') return item.jpyPrice || 0;
+        return item.price || 0;
+      };
+      const cartCampaignItems = cartItems.filter(item => item.product.artist === config.artist && item.product.campaign === config.campaign);
+      const priorCampaignItems = memberOrders.filter(order => order.paymentStatus === 'paid' && order.orderStatus !== 'cancelled')
+        .flatMap(order => order.items.filter(item => item.artist === config.artist && item.campaign === config.campaign));
+      const cartEligible = config.triggerMode === 'spend'
+        ? cartCampaignItems.filter(item => item.product.bonusCardEligible !== false).reduce((sum, item) => sum + eligibleAmount(item.product) * item.quantity, 0)
+        : cartCampaignItems.filter(item => config.rewardProductIds.includes(item.product.id)).reduce((sum, item) => sum + item.quantity, 0);
+      const priorEligible = config.triggerMode === 'spend'
+        ? priorCampaignItems.filter(item => item.bonusCardEligible !== false).reduce((sum, item) => sum + eligibleAmount(item) * item.quantity, 0)
+        : priorCampaignItems.filter(item => config.rewardProductIds.includes(item.productId)).reduce((sum, item) => sum + item.quantity, 0);
+      const priorPreferenceOrder = memberOrders.filter(order => order.items.some(item => item.artist === config.artist && item.campaign === config.campaign) && (order.bonusCardPreference?.trim() || order.bonusCardMode || order.pobPreference?.trim()))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+      const required = config.triggerMode === 'spend'
+        ? Math.floor((priorEligible + cartEligible) / Math.max(1, config.threshold || 0))
+        : Math.floor((priorEligible + cartEligible) / Math.max(1, config.quantityStep)) * config.quantityAward;
+      const choice = priorPreferenceOrder ? getBonusCardChoice(priorPreferenceOrder) : { mode: 'preference' as BonusCardMode, memberOrder: [], notes: '' };
+      return { ...config, required, preference: Boolean(priorPreferenceOrder), saved: choice.memberOrder, mode: choice.mode, savedNotes: choice.notes, maxSelection: config.members.length };
+    });
 
   const handleStartCheckout = () => {
     if (cartItems.length === 0) return;
+    if (hasUnavailableMemberOption) {
+      setErrorMessage('購物車有已下架的團員選項，請移除該商品後重新選購。');
+      return;
+    }
+    if (hasClosedProduct) {
+      setErrorMessage('購物車有已下架的商品，請移除後重新選購。');
+      return;
+    }
     if (!currentUser?.isLoggedIn) {
       onClose();
       onNavigateToLogin();
@@ -103,6 +192,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     e.preventDefault();
     setErrorMessage('');
 
+    if (hasUnavailableMemberOption) {
+      setStep('cart');
+      setErrorMessage('購物車有已下架的團員選項，請移除該商品後重新選購。');
+      return;
+    }
+    if (hasClosedProduct) {
+      setStep('cart');
+      setErrorMessage('購物車有已下架的商品，請移除後重新選購。');
+      return;
+    }
+
     if (!currentUser?.isLoggedIn) {
       setErrorMessage('請先登入會員，才能建立可同步的訂單並使用購物金。');
       return;
@@ -120,12 +220,36 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setErrorMessage('請填寫正確的手機號碼 (接收出貨與二補通知)');
       return;
     }
-    if (paymentChoice === 'transfer' && !/^[0-9]{4,5}$/.test(bankLastFive.trim())) {
-      setErrorMessage('請填寫正確的帳號後五碼');
+    if (paymentChoice === 'transfer' && !/^[0-9]{5}$/.test(bankLastFive.trim())) {
+      setErrorMessage('請填寫正確的 5 位數帳號後五碼');
       return;
     }
-    if (pobChoice === '自訂' && !customPobNotes.trim()) {
-      setErrorMessage('您已選擇「自訂」特典順位，請在下方備註欄填寫您的志願順序');
+    if (!shippingMethod) {
+      setErrorMessage('請選擇寄送方式');
+      return;
+    }
+    if (shippingMethod === 'other' && !otherShippingMethod.trim()) {
+      setErrorMessage('請填寫其他寄送方式');
+      return;
+    }
+    const incompleteRandom = cartItems.find(item => item.product.is_random_item && (
+      !item.randomOpenChoice || (item.randomOpenChoice === 'open' && (item.randomPreferenceOrder?.length !== (item.product.set_size || item.product.memberOptions?.length || 0)
+        || new Set(item.randomPreferenceOrder || []).size !== (item.randomPreferenceOrder || []).length))
+    ));
+    if (incompleteRandom) {
+      setErrorMessage(incompleteRandom.randomOpenChoice === 'sealed'
+        ? `請確認「${incompleteRandom.product.title}」已選擇是否代拆。`
+        : `請完成「${incompleteRandom.product.title}」的完整志願排序。`);
+      return;
+    }
+    const incompleteBonus = bonusCampaigns.find(config => {
+      if (config.required <= 0) return false;
+      const mode = bonusCardModes[config.key] || config.mode || 'preference';
+      return (mode === 'preference' || mode === 'sealed')
+        && (bonusCardPreferences[config.key] ?? config.saved).length !== config.maxSelection;
+    });
+    if (incompleteBonus) {
+      setErrorMessage('請依所選滿額卡模式完成成員志願排序。');
       return;
     }
     if (!agreedTerms) {
@@ -133,60 +257,87 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
 
-    // Requirement 4: 團務後台特典小卡排卡順位 / 備註志願不顯示「自訂特典排卡順位 (請在下方備註詳細說明)」 只顯示備註內容
-    const finalPobPref = pobChoice === '自訂' 
-      ? customPobNotes.trim() 
-      : '不挑成員';
-
     const orderItems: OrderItem[] = cartItems.map(item => ({
       productId: item.product.id,
       title: item.product.title,
       artist: item.product.artist,
       campaign: item.product.campaign || '10th_Anniversary',
       selectedMember: item.selectedMember,
-      pobPreference: finalPobPref,
+      bonusCardEligible: item.product.bonusCardEligible !== false,
+      randomOpenChoice: item.randomOpenChoice,
+      randomPreferenceOrder: item.randomPreferenceOrder,
+      randomTryFullSet: item.randomTryFullSet,
       quantity: item.quantity,
       price: item.product.price,
-      imageUrl: item.product.imageUrl
+      krwPrice: item.product.krwPrice,
+      jpyPrice: item.product.jpyPrice,
+      releaseDateText: item.product.releaseDateText,
+      imageUrl: getProductImageForSelection(item.product)
     }));
 
     const groupedOrderItems = groupOrderItemsByCampaign(orderItems, 'Official_Campaign');
-    const createdAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
+    const createdAt = new Date().toISOString();
     let walletRemaining = walletCreditApplied;
-    const reservedOrders = [...existingOrders];
-    const newOrders: Order[] = groupedOrderItems.map(group => {
+    const newOrders: Order[] = groupedOrderItems.map((group, groupIndex) => {
       const groupSubtotal = group.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-      const groupWalletCredit = Math.min(walletRemaining, groupSubtotal);
+      const groupShippingDeduction = group.items.some(item => cartItems.some(cartItem => cartItem.product.id === item.productId && cartItem.product.deductShippingToSecondPayment)) ? 20 : 0;
+      // One cart checkout produces multiple campaign orders; charge the chosen
+      // packing add-on once and persist it on the first order only.
+      const groupShippingEnhancementFee = groupIndex === 0 ? shippingEnhancementFee : 0;
+      const groupFirstPaymentTotal = groupSubtotal - groupShippingDeduction + groupShippingEnhancementFee;
+      const groupWalletCredit = Math.min(walletRemaining, Math.max(0, groupFirstPaymentTotal));
       walletRemaining -= groupWalletCredit;
+      const bonusConfig = bonusCampaigns.find(config => config.artist === group.artist && config.campaign === group.campaign);
+      const bonusMode = bonusConfig ? bonusCardModes[bonusConfig.key] || bonusConfig.mode : undefined;
+      const selectedBonusOrder = bonusConfig ? bonusCardPreferences[bonusConfig.key] ?? bonusConfig.saved : [];
+      const selectedBonusNotes = bonusConfig ? bonusCardNotes[bonusConfig.key] ?? bonusConfig.savedNotes : '';
+      const bonusChoice = bonusConfig && bonusMode ? {
+        mode: bonusMode,
+        memberOrder: bonusMode === 'all_members' ? [] : selectedBonusOrder,
+        notes: bonusMode === 'sealed' ? selectedBonusNotes : '',
+      } : undefined;
       const newOrder: Order = {
-        id: generateOrderId(group.artist, reservedOrders),
+        // The database assigns the real order number atomically when it saves.
+        // Keep this blank placeholder in the request; it is replaced by the RPC result.
+        id: '',
         createdAt,
         customerName: customerName.trim(),
         socialNickname: socialNickname.trim(),
         phone: phone.trim(),
         email: currentUser.email,
+        contactEmail: email.trim() || undefined,
         items: group.items,
         subtotal: groupSubtotal,
         shippingFee: 0,
-        totalAmount: groupSubtotal - groupWalletCredit,
+        totalAmount: Math.max(0, groupFirstPaymentTotal - groupWalletCredit),
         isDepositOnly: false,
-        depositAmountPaid: groupSubtotal - groupWalletCredit,
+        depositAmountPaid: Math.max(0, groupFirstPaymentTotal - groupWalletCredit),
         remainingAmount: 0,
         paymentMethod: paymentChoice === 'transfer' ? 'atm' : 'cash_on_delivery',
         paymentChoice,
         paymentStatus: paymentChoice === 'transfer' && bankLastFive ? 'verifying' : 'unpaid',
         bankLastFive: paymentChoice === 'transfer' ? bankLastFive.trim() || undefined : undefined,
-        shippingMethod: '7-11',
-        orderStatus: paymentChoice === 'transfer' && bankLastFive ? 'payment_verifying' : 'order_created',
+        shippingMethod,
+        ...(shippingMethod === 'other' ? { shippingMethodOther: otherShippingMethod.trim() } : {}),
+        // Every new order starts at the first campaign step. Bank details can
+        // mark the payment as submitted, but only the admin's target status
+        // action advances the campaign workflow.
+        orderStatus: 'order_created',
         batchCode: `2409-${group.artist.replace(/[^a-z0-9]/gi, '').toUpperCase()}-A`,
         campaign: group.campaign,
         notes: orderNotes.trim(),
-        pobPreference: finalPobPref,
-        secondPaymentAmount: 0,
+        bonusCardPreference: bonusConfig && bonusConfig.required > 0 && bonusChoice ? formatBonusCardChoice(bonusChoice) : undefined,
+        bonusCardEntitledQuantity: bonusConfig && bonusConfig.required > 0 ? bonusConfig.required : undefined,
+        bonusCardMode: bonusConfig && bonusConfig.required > 0 ? bonusMode : undefined,
+        bonusCardMemberOrder: bonusConfig && bonusConfig.required > 0 && bonusMode !== 'all_members' ? selectedBonusOrder : undefined,
+        bonusCardNotes: bonusConfig && bonusConfig.required > 0 && bonusMode === 'sealed' ? selectedBonusNotes : undefined,
+        secondPaymentAmount: groupShippingDeduction,
+        shippingDeductionAmount: groupShippingDeduction,
+        shippingEnhancementLevel,
+        shippingEnhancementFee: groupShippingEnhancementFee,
         paymentAccount: paymentChoice === 'transfer' ? currentPaymentAccount : undefined,
         walletCreditApplied: groupWalletCredit,
       };
-      reservedOrders.push(newOrder);
       return newOrder;
     });
 
@@ -216,7 +367,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                {step === 'cart' && '跟團購物車 (集單清單)'}
+                {step === 'cart' && '跟團購物車'}
                 {step === 'checkout' && '填寫收件與跟團結帳資訊'}
                 {step === 'success' && '團務訂單已成功建立！'}
               </h3>
@@ -267,10 +418,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     {cartItems.map(item => (
                       <div key={item.cartItemId} className="py-4 flex gap-4 items-start">
                         <img
-                          src={item.product.imageUrl}
+                          src={getProductThumbnailUrl(getProductImageForSelection(item.product))}
                           alt={item.product.title}
                           className="w-20 h-20 rounded-xl object-cover bg-slate-100 border border-slate-200 shrink-0"
                           referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
                         />
                         <div className="flex-1 min-w-0">
                           <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded">
@@ -279,11 +432,42 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           <h4 className="text-sm font-semibold text-slate-900 leading-snug mt-1 line-clamp-2">
                             {item.product.title}
                           </h4>
-                          {item.selectedMember && (
+                          {item.product.memberOptions?.length && !item.product.is_random_item ? (
                             <p className="text-xs text-slate-500 mt-0.5">
-                              規格 / 成員：<strong className="text-slate-800">{item.selectedMember}</strong>
+                              團員：<strong className="text-slate-800">{item.selectedMember || item.product.memberOptions[0]}</strong>
                             </p>
+                          ) : item.selectedMember ? (
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              規格：<strong className="text-slate-800">{item.selectedMember}</strong>
+                            </p>
+                          ) : null}
+                          {item.selectedMember && !item.product.memberOptions?.includes(item.selectedMember) && (
+                            <p className="mt-2 text-xs font-semibold text-rose-600">此選項已下架，請移除此商品後重新選購。</p>
                           )}
+                          {item.product.is_random_item && <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/50 p-3 space-y-2">
+                            <p className="text-[11px] font-bold text-violet-900">隨機商品代拆方式</p>
+                            <div className="flex flex-wrap gap-2">
+                              <button type="button" onClick={() => onUpdateCartItem(item.cartItemId, { randomOpenChoice: 'open', randomPreferenceOrder: item.randomPreferenceOrder || [] })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${item.randomOpenChoice === 'open' ? 'border-violet-500 bg-violet-600 text-white' : 'border-slate-200 bg-white text-slate-700'}`}>需要代拆（依志願配給）</button>
+                              <button type="button" onClick={() => onUpdateCartItem(item.cartItemId, { randomOpenChoice: 'sealed', randomPreferenceOrder: [], randomTryFullSet: false })} className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-bold ${item.randomOpenChoice === 'sealed' ? 'border-violet-500 bg-violet-600 text-white' : 'border-slate-200 bg-white text-slate-700'}`}>不代拆（原封寄出）</button>
+                            </div>
+                            {item.randomOpenChoice === 'open' && <>
+                              <p className="text-[10px] text-slate-600">請按順序選滿 {item.product.set_size || item.product.memberOptions?.length || 0} 位成員，不可重複。</p>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {(item.product.memberOptions || []).map(member => {
+                                  const rank = (item.randomPreferenceOrder || []).indexOf(member);
+                                  const selected = rank >= 0;
+                                  return <button key={member} type="button" onClick={() => {
+                                    const current = item.randomPreferenceOrder || [];
+                                    const next = selected ? current.filter(value => value !== member) : current.length < (item.product.set_size || current.length + 1) ? [...current, member] : current;
+                                    onUpdateCartItem(item.cartItemId, { randomPreferenceOrder: next });
+                                  }} className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-2 text-[10px] font-bold ${selected ? 'border-violet-500 bg-white text-violet-800' : 'border-slate-200 bg-white text-slate-600'}`}><span className="truncate">{member}</span><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] ${selected ? 'bg-violet-600 text-white' : 'bg-slate-100 text-slate-400'}`}>{selected ? rank + 1 : ''}</span></button>;
+                                })}
+                              </div>
+                              {item.quantity >= (item.product.set_size || 9) && <label className="flex items-start gap-2 text-[10px] leading-relaxed text-violet-900"><input type="checkbox" checked={Boolean(item.randomTryFullSet)} onChange={event => onUpdateCartItem(item.cartItemId, { randomTryFullSet: event.target.checked })} className="mt-0.5 rounded border-violet-300 text-violet-600" />購買整套；系統會盡力配成一套，若有缺員再依志願與庫存補齊。</label>}
+                              <p className="text-[10px] text-slate-500">目前排序：{(item.randomPreferenceOrder || []).join(' ＞ ') || '尚未選擇'}</p>
+                            </>}
+                          </div>}
+                          {item.selectedMember && item.product.memberStockLimits?.[item.selectedMember] !== undefined && <p className="mt-1 text-[11px] font-semibold text-slate-500">此款限量 {item.product.memberStockLimits[item.selectedMember]} 件{item.product.memberStockRemaining?.[item.selectedMember] !== undefined ? `，目前剩餘 ${Math.max(0, item.product.memberStockRemaining[item.selectedMember] - cartItems.filter(cartItem => cartItem.product.id === item.product.id && cartItem.selectedMember === item.selectedMember).reduce((sum, cartItem) => sum + cartItem.quantity, 0))} 件` : ''}</p>}
                           <div className="flex items-center justify-between mt-3">
                             <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-white">
                               <button
@@ -301,7 +485,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 type="button"
                                 onClick={() => onUpdateQuantity(item.cartItemId, 1)}
                                 className="p-1 hover:bg-slate-100 text-slate-600"
-                                disabled={Boolean(item.product.purchaseLimit && cartItems.filter(cartItem => cartItem.product.id === item.product.id).reduce((sum, cartItem) => sum + cartItem.quantity, 0) >= item.product.purchaseLimit)}
+                                disabled={Boolean((item.product.purchaseLimit && cartItems.filter(cartItem => cartItem.product.id === item.product.id).reduce((sum, cartItem) => sum + cartItem.quantity, 0) >= item.product.purchaseLimit) || (item.product.stockRemaining !== undefined && cartItems.filter(cartItem => cartItem.product.id === item.product.id).reduce((sum, cartItem) => sum + cartItem.quantity, 0) >= item.product.stockRemaining) || (item.selectedMember && item.product.memberStockLimits?.[item.selectedMember] !== undefined && cartItems.filter(cartItem => cartItem.product.id === item.product.id && cartItem.selectedMember === item.selectedMember).reduce((sum, cartItem) => sum + cartItem.quantity, 0) >= (item.product.memberStockRemaining?.[item.selectedMember] ?? item.product.memberStockLimits[item.selectedMember])))}
                               >
                                 <Plus className="w-3.5 h-3.5" />
                               </button>
@@ -328,10 +512,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   {/* Payment and shipping notice */}
                   <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 text-xs text-slate-700 space-y-1">
                     <div className="flex items-center justify-between font-bold text-slate-900">
-                      <span>跟團付款方式：全額付清</span>
+                      <span>跟團付款方式：全額付清，需二補</span>
                     </div>
                     <p className="text-[11px] text-slate-500 leading-relaxed">
-                      跟團時先付清商品金額；周邊抵台理貨完成後，會開立「7-11 賣貨便」專屬賣場另收運費並安排超商取件。
+                      跟團時先付清商品金額；商品抵台理貨完成後，依您選擇的寄送方式安排寄送，運費另行通知。
                     </p>
                   </div>
                 </div>
@@ -414,12 +598,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-slate-600 block mb-1">電子郵件 (選填，寄送訂單確認信)</label>
+                    <label className="text-xs text-slate-600 block mb-1">電子郵件（選填）</label>
                     <input
                       type="email"
-                      placeholder="once.fan@example.com"
+                      placeholder="請輸入電子郵件"
                       value={email}
-                      onChange={e => setEmail(e.target.value)}
+                      onChange={event => setEmail(event.target.value)}
                       className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 focus:outline-rose-500"
                     />
                   </div>
@@ -444,82 +628,95 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 {walletBalance <= 0 && <p className="text-[11px] text-slate-500">目前沒有可用購物金。</p>}
               </div>
 
-              {/* 2. POB Member Preference: 預設志願順序選項留「不挑成員」及「自訂」 (Requirement 3 & 4) */}
               <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                    2. 特典小卡排卡順位 / 備註志願
-                  </h4>
-                  <span className="text-[11px] text-rose-600 font-semibold">排卡依表單順序出貨</span>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />寄送方式 <span className="text-rose-500">*</span>
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {([
+                    ['7-11', '賣貨便'],
+                    ['convenience_store', '交貨便'],
+                    ['other', '其他'],
+                  ] as const).map(([method, label]) => (
+                    <button key={method} type="button" onClick={() => setShippingMethod(method)} aria-pressed={shippingMethod === method} className={`p-4 rounded-2xl border text-left transition-colors ${shippingMethod === method ? 'border-rose-400 bg-rose-50 ring-1 ring-rose-200' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+                      <span className="block text-sm font-bold text-slate-900">{label}</span>
+                    </button>
+                  ))}
                 </div>
-
-                <div className="space-y-2 bg-rose-50/40 p-4 rounded-xl border border-rose-200">
-                  <label className="text-xs text-slate-700 block font-bold mb-1">
-                    請選單選擇預設志願順序：
+                {shippingMethod === 'other' && (
+                  <label className="block text-xs font-semibold text-slate-700">
+                    請填寫寄送方式 <span className="text-rose-500">*</span>
+                    <input
+                      type="text"
+                      required
+                      value={otherShippingMethod}
+                      onChange={event => setOtherShippingMethod(event.target.value)}
+                      placeholder="例如：郵局、黑貓宅急便"
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:outline-rose-500"
+                    />
                   </label>
-                  
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setPobChoice('不挑成員')}
-                      className={`p-3 rounded-xl border text-xs font-bold text-center transition-all ${
-                        pobChoice === '不挑成員'
-                          ? 'border-rose-500 bg-white text-rose-600 shadow-xs'
-                          : 'border-slate-200 bg-white/70 text-slate-600 hover:bg-white'
-                      }`}
-                    >
-                      <div className="flex items-center justify-center gap-1.5">
-                        <span>不挑成員</span>
-                        {pobChoice === '不挑成員' && <Check className="w-3.5 h-3.5 text-rose-600" />}
-                      </div>
-                      <span className="text-[10px] text-slate-400 font-normal block mt-0.5">隨機發放 / 全本命</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPobChoice('自訂')}
-                      className={`p-3 rounded-xl border text-xs font-bold text-center transition-all ${
-                        pobChoice === '自訂'
-                          ? 'border-rose-500 bg-white text-rose-600 shadow-xs'
-                          : 'border-slate-200 bg-white/70 text-slate-600 hover:bg-white'
-                      }`}
-                    >
-                      <div className="flex items-center justify-center gap-1.5">
-                        <span>自訂</span>
-                        {pobChoice === '自訂' && <Check className="w-3.5 h-3.5 text-rose-600" />}
-                      </div>
-                      <span className="text-[10px] text-slate-400 font-normal block mt-0.5">自填志願順序</span>
-                    </button>
-                  </div>
-
-                  {/* 自訂備註欄位 - 僅在自訂時顯示或填寫，後台只顯示備註內容 (Requirement 4) */}
-                  {pobChoice === '自訂' && (
-                    <div className="pt-2 animate-in fade-in">
-                      <label className="text-[11px] text-slate-700 font-bold block mb-1">
-                        備註自訂特典排卡順序或指定成員 (請詳述志願)：
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="例：子瑜 > SANA > MOMO > MINA (若缺卡接受調配)"
-                        value={customPobNotes}
-                        onChange={e => setCustomPobNotes(e.target.value)}
-                        className="w-full px-3 py-2 text-xs rounded-lg border border-rose-300 bg-white focus:outline-rose-500"
-                      />
-                      <p className="text-[10px] text-slate-500 mt-1">
-                        ※ 後台排卡順位將直接顯示此處備註內容。
-                      </p>
-                    </div>
-                  )}
-                </div>
+                )}
+                <p className="text-[11px] text-slate-500">商品抵台後會依照所選方式安排寄送，運費另行通知。</p>
               </div>
 
-              {/* 3. Payment Method */}
+              <section className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800">加強出貨（紙箱＋加厚緩衝）</h4>
+                  <p className="mt-1 text-[10px] leading-relaxed text-slate-500">一般商品皆含基本防護；易壓損商品或極度在意盒況者，請依商品本身最長邊尺寸加購紙箱（超商單邊上限 45 cm）：</p>
+                  <p className="mt-1 text-[10px] leading-relaxed text-slate-500">小：單邊 22 cm 以內（單張專輯／立牌／小盒裝）；中：單邊 22–30 cm（公仔盒／A4 雜誌）；大：單邊 30–40 cm（大型年曆禮盒／多件大型周邊）。</p>
+                  <p className="mt-1 text-[10px] leading-relaxed text-amber-700">※ 包裝提醒：若加購的紙箱尺寸裝不下實際訂單商品，將另行通知補差額升級箱型，或改以合適包材出貨，下單前請留意商品尺寸喔！</p>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {SHIPPING_ENHANCEMENT_OPTIONS.map(option => (
+                    <button key={option.value} type="button" onClick={() => setShippingEnhancementLevel(option.value)} aria-pressed={shippingEnhancementLevel === option.value} className={`min-h-12 rounded-xl border px-2 py-2 text-center text-[11px] font-bold transition-colors ${shippingEnhancementLevel === option.value ? 'border-rose-400 bg-rose-50 text-rose-700 ring-1 ring-rose-200' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
+                      <span className="block">{option.label}</span>
+                      <span className="mt-0.5 block font-mono">{option.fee === 0 ? '$0' : `+$${option.fee}`}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-500">加購費每次結帳收取一次，會列入本次首波應付金額。</p>
+              </section>
+
+              {bonusCampaigns.filter(config => config.required > 0).map(config => {
+                const mode = bonusCardModes[config.key] || config.mode;
+                const current = bonusCardPreferences[config.key] ?? config.saved;
+                const setOrder = (next: string[]) => setBonusCardPreferences(previous => ({ ...previous, [config.key]: next }));
+                return <section key={config.key} className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-amber-950">官方特典／滿額小卡許願區</h4>
+                    {!config.preference && mode !== 'all_members' && <button type="button" onClick={() => setOrder([])} className="text-[10px] font-bold text-amber-800 underline">全部重來</button>}
+                  </div>
+                  <p className="text-[10px] text-amber-900/80">{config.artist}・{config.campaign}・{config.triggerMode === 'spend' ? `每滿 ${config.thresholdCurrency === 'KRW' ? '₩' : config.thresholdCurrency === 'JPY' ? '¥' : 'NT$'} ${(config.threshold || 0).toLocaleString()}` : `指定商品每滿 ${config.quantityStep} 件送 ${config.quantityAward} 張`}，目前應得 {config.required} 張。</p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {([
+                      ['preference', '排志願序', '一般分配'],
+                      ['all_members', '全成員', '全本命'],
+                      ['sealed', '不代拆', '原封寄出，可排志願'],
+                    ] as const).map(([value, title, subtitle]) => <button key={value} type="button" onClick={() => setBonusCardModes(previous => ({ ...previous, [config.key]: value }))} className={`rounded-xl border px-2 py-2 text-center text-[11px] font-bold ${mode === value ? 'border-rose-400 bg-white text-rose-700 ring-1 ring-rose-200' : 'border-slate-200 bg-white/80 text-slate-600'}`}>
+                      <span className="block">{title}</span><span className="mt-0.5 block text-[10px] font-normal text-slate-500">{subtitle}</span>
+                    </button>)}
+                  </div>
+                  {mode === 'all_members' ? <p className="rounded-lg bg-white/80 p-2 text-[10px] leading-relaxed text-slate-600">系統依各成員剩餘庫存由多到少分配，先避免同一買家拿到重複成員；只有其他成員無庫存時才重複。</p> : <>
+                    <p className="text-[10px] text-amber-900/80">{mode === 'sealed' ? '保留原包裝不拆；仍可排志願供可辨識款式參考。' : '請依志願順序排列全部成員（1～9 名不可重複）。'}</p>
+                    {config.members.length !== config.setSize && <p className="text-[10px] font-bold text-rose-600">團務設定的成員數與整套張數不一致，請聯絡團長修正。</p>}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {config.members.map(member => {
+                        const index = current.indexOf(member);
+                        const selected = index >= 0;
+                        return <button key={`${config.key}-${member}`} type="button" onClick={() => setOrder(current.includes(member) ? current.filter(value => value !== member) : current.length < config.maxSelection ? [...current, member] : current)} className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-2 text-[10px] font-bold ${selected ? 'border-amber-400 bg-white text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`}><span className="truncate">{member}</span><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] ${selected ? 'bg-amber-500 text-white' : 'bg-slate-100 text-slate-400'}`}>{selected ? index + 1 : ''}</span></button>;
+                      })}
+                    </div>
+                    <p className="text-[10px] text-slate-600">目前志願：{current.join(' ＞ ') || '尚未選擇'}</p>
+                    {mode === 'sealed' && <label className="block text-[10px] font-semibold text-slate-700">包裝備註（選填）<input type="text" maxLength={500} value={bonusCardNotes[config.key] ?? config.savedNotes} onChange={event => setBonusCardNotes(previous => ({ ...previous, [config.key]: event.target.value }))} placeholder="例如：請保留外包裝" className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs" /></label>}
+                  </>}
+                </section>;
+              })}
+
+              {/* 4. Payment Method */}
               <div className="space-y-3 pt-2">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                  3. 付款方式
+                  4. 付款方式
                 </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -536,7 +733,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
                     <label className="block text-slate-700 font-medium">
                       帳號後五碼 <span className="text-rose-600">*</span>
-                      <input type="text" required inputMode="numeric" pattern="[0-9]{4,5}" maxLength={5} placeholder="請輸入 4 至 5 位數字" value={bankLastFive} onChange={e => setBankLastFive(e.target.value.replace(/\D/g, '').slice(0, 5))} className="mt-1 w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white font-mono" />
+                      <input type="text" required inputMode="numeric" pattern="[0-9]{5}" maxLength={5} placeholder="請輸入 5 位數字" value={bankLastFive} onChange={e => setBankLastFive(e.target.value.replace(/\D/g, '').slice(0, 5))} className="mt-1 w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white font-mono" />
                     </label>
                   </div>
                 ) : (
@@ -584,6 +781,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   />
                   <span>我已完整閱讀並同意上述「跟團配送重要守則」</span>
                 </label>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs space-y-1.5">
+                <div className="font-bold text-slate-800">本次訂單金額確認</div>
+                {shippingDeductionTotal > 0 && <div className="flex justify-between text-amber-800"><span>含運定價扣除（留作二補賣貨便運費）</span><strong className="font-mono">-NT$ {shippingDeductionTotal.toLocaleString()}</strong></div>}
+                {shippingEnhancementFee > 0 && <div className="flex justify-between text-slate-700"><span>加強出貨（{shippingEnhancement.label}）</span><strong className="font-mono">+NT$ {shippingEnhancementFee.toLocaleString()}</strong></div>}
+                {walletCreditApplied > 0 && <div className="flex justify-between text-emerald-800"><span>購物金折抵</span><strong className="font-mono">-NT$ {walletCreditApplied.toLocaleString()}</strong></div>}
+                <div className="flex justify-between text-slate-600"><span>台幣應付</span><strong className="font-mono text-rose-600">NT$ {finalTotal.toLocaleString()}</strong></div>
+                <div className="flex justify-between text-slate-600"><span>韓幣合計</span><strong className="font-mono">₩ {cartKrwTotal.toLocaleString()}</strong></div>
+                <div className="flex justify-between text-slate-600"><span>日幣合計</span><strong className="font-mono">¥ {cartJpyTotal.toLocaleString()}</strong></div>
+                <p className="text-[10px] text-slate-400">韓幣、日幣為商品原價參考；實際結帳金額以台幣為準。</p>
               </div>
 
               {/* Submit Buttons */}
@@ -638,10 +846,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <span className="text-slate-500">社群暱稱：</span>
                   <strong className="text-rose-600">{createdOrders[0].socialNickname}</strong>
                 </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-500">特典順位 / 備註：</span>
-                  <span className="font-medium text-slate-800">{createdOrders[0].pobPreference}</span>
-                </div>
+                {createdOrders.some(order => order.bonusCardPreference) && <div className="space-y-1 border-t border-slate-200 pt-2"><p className="font-bold text-amber-900">各團務官方特典／滿額小卡</p>{createdOrders.filter(order => order.bonusCardPreference).map(order => <div key={order.id} className="rounded-lg bg-amber-50 p-2 text-[11px]"><p className="font-semibold text-slate-800">{order.items[0]?.artist}・{order.campaign}：累計應得 {order.bonusCardEntitledQuantity || 0} 張</p><p className="mt-0.5 break-words text-slate-700">{order.bonusCardPreference}</p></div>)}</div>}
                 <div className="flex justify-between items-center pt-2 border-t border-slate-200">
                   <span className="text-slate-500">全額付款金額：</span>
                   <strong className="text-slate-900 font-mono text-sm">NT$ {createdOrders.reduce((sum, order) => sum + order.totalAmount, 0).toLocaleString()}</strong>
@@ -658,7 +863,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   type="button"
                   onClick={() => {
                     handleCloseAndReset();
-                    onNavigateToOrder(createdOrders[0].id);
+                    onNavigateToLogin();
                   }}
                   className="w-full sm:w-auto px-6 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-colors"
                 >
@@ -680,14 +885,25 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         {step === 'cart' && cartItems.length > 0 && (
           <div className="p-6 border-t border-slate-100 bg-slate-50/90 space-y-3">
             <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between text-slate-500">
-                <span>商品小計 ({cartItems.reduce((s, i) => s + i.quantity, 0)} 件)</span>
-                <span className="font-mono font-medium">NT$ {subtotal.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between text-slate-600 font-medium">
+                <div className="flex justify-between text-slate-500">
+                  <span>商品小計 ({cartItems.reduce((s, i) => s + i.quantity, 0)} 件)</span>
+                  <span className="font-mono font-medium">NT$ {subtotal.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>韓幣合計</span>
+                  <span className="font-mono font-semibold">₩ {cartKrwTotal.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>日幣合計</span>
+                  <span className="font-mono font-semibold">¥ {cartJpyTotal.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-slate-600 font-medium">
                 <span>本島運費</span>
                 <span>抵台後另收</span>
               </div>
+                {shippingDeductionTotal > 0 && <div className="flex justify-between text-amber-800 font-medium"><span>含運定價扣除（留作二補賣貨便運費）</span><span className="font-mono">-NT$ {shippingDeductionTotal.toLocaleString()}</span></div>}
+              {shippingEnhancementFee > 0 && <div className="flex justify-between text-slate-700 font-medium"><span>加強出貨（{shippingEnhancement.label}）</span><span className="font-mono">+NT$ {shippingEnhancementFee.toLocaleString()}</span></div>}
+              {walletCreditApplied > 0 && <div className="flex justify-between text-emerald-800 font-medium"><span>購物金折抵</span><span className="font-mono">-NT$ {walletCreditApplied.toLocaleString()}</span></div>}
               <div className="flex justify-between text-slate-900 text-sm font-bold pt-2 border-t border-slate-200">
                 <span>全額付清總計</span>
                 <span className="font-mono text-base text-rose-600">
@@ -700,9 +916,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               type="button"
               id="start-checkout-btn"
               onClick={handleStartCheckout}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 text-white text-sm font-bold shadow-md shadow-rose-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
+                  disabled={hasUnavailableMemberOption || hasClosedProduct}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-rose-500 to-rose-600 hover:from-rose-600 hover:to-rose-700 disabled:from-slate-300 disabled:to-slate-400 disabled:shadow-none disabled:cursor-not-allowed text-white text-sm font-bold shadow-md shadow-rose-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
             >
-              <span>前往填寫收件資料與結帳</span>
+                  <span>{hasUnavailableMemberOption ? '請先移除已下架選項' : hasClosedProduct ? '請先移除已下架商品' : '前往填寫收件資料與結帳'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

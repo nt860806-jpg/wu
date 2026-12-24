@@ -20,31 +20,62 @@ export const DEFAULT_ARTIST_GROUPS: ArtistGroup[] = [
   { id: 'xdinary-heroes', name: 'Xdinary Heroes', display_name: 'Xdinary Heroes', kr_name: '엑스디너리 히어로즈', fandom: 'Villains', description: '搖滾舞台應援周邊、首發演唱會 T-Shirt 與限定特典卡全套。', is_active: true },
 ];
 
+let cachedGroups = DEFAULT_ARTIST_GROUPS;
+let cachedLoadError = '';
+let hasLoadedGroups = false;
+let pendingGroupLoad: Promise<void> | null = null;
+let artistGroupsChannel: ReturnType<typeof supabase.channel> | null = null;
+const artistGroupListeners = new Set<(groups: ArtistGroup[], error: string) => void>();
+
+const publishArtistGroups = () => {
+  artistGroupListeners.forEach(listener => listener(cachedGroups, cachedLoadError));
+};
+
+const loadArtistGroups = (force = false): Promise<void> => {
+  if (pendingGroupLoad) return pendingGroupLoad;
+  if (hasLoadedGroups && !force) return Promise.resolve();
+
+  pendingGroupLoad = (async () => {
+    const { data, error } = await supabase.from('artist_groups').select('*').order('name');
+    if (error) {
+      cachedLoadError = error.message;
+      publishArtistGroups();
+      return;
+    }
+    if (data) {
+      cachedGroups = data as ArtistGroup[];
+      cachedLoadError = '';
+      hasLoadedGroups = true;
+      publishArtistGroups();
+    }
+  })().finally(() => {
+    pendingGroupLoad = null;
+  });
+  return pendingGroupLoad;
+};
+
 export function useArtistGroups() {
-  const [groups, setGroups] = useState<ArtistGroup[]>(DEFAULT_ARTIST_GROUPS);
-  const [loadError, setLoadError] = useState('');
+  const [groups, setGroups] = useState<ArtistGroup[]>(cachedGroups);
+  const [loadError, setLoadError] = useState(cachedLoadError);
 
   useEffect(() => {
     let mounted = true;
-    const load = async () => {
-      const { data, error } = await supabase.from('artist_groups').select('*').order('name');
+    const update = (nextGroups: ArtistGroup[], error: string) => {
       if (!mounted) return;
-      if (error) {
-        setLoadError(error.message);
-        return;
-      }
-      if (data) {
-        setGroups(data as ArtistGroup[]);
-        setLoadError('');
-      }
+      setGroups(nextGroups);
+      setLoadError(error);
     };
-    void load();
-    const channel = supabase.channel(`artist-groups-${Math.random().toString(36).slice(2)}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'artist_groups' }, () => { void load(); })
-      .subscribe();
+    artistGroupListeners.add(update);
+    update(cachedGroups, cachedLoadError);
+    void loadArtistGroups();
+    if (!artistGroupsChannel) {
+      artistGroupsChannel = supabase.channel('artist-groups-sync')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'artist_groups' }, () => { void loadArtistGroups(true); })
+        .subscribe();
+    }
     return () => {
       mounted = false;
-      void supabase.removeChannel(channel);
+      artistGroupListeners.delete(update);
     };
   }, []);
 

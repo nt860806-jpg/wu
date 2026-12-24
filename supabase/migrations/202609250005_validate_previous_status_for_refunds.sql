@@ -39,7 +39,10 @@ begin
        or (
          not (v_order.data ? 'cancellationPreviousOrderStatus')
          and jsonb_typeof(v_order.data -> 'campaignStatuses') = 'object'
-         and jsonb_object_length(v_order.data -> 'campaignStatuses') > 0
+         and exists (
+           select 1
+           from jsonb_each_text(v_order.data -> 'campaignStatuses') as campaign_status(key, value)
+         )
          and not exists (
            select 1
            from jsonb_each_text(v_order.data -> 'campaignStatuses') as campaign_status(key, value)

@@ -1,19 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Sparkles, 
   ArrowRight, 
   Search, 
   Truck, 
   ChevronRight,
+  ChevronLeft,
   Heart,
   Settings2,
   Check,
   Tag
 } from 'lucide-react';
 import { Product, ActivePage, Artist } from '../types';
-import { PageHeader } from '../components/PageHeader';
-import { isProductAvailable } from '../lib/supabase';
+import { isProductAvailable, supabase } from '../lib/supabase';
+import { THREADS_PROFILE_URL } from '../data/mockData';
 import { useArtistGroups } from '../hooks/useArtistGroups';
+import { getProductListingGallery, getProductListingKey, sortProductListingItems } from '../utils/productImages';
 
 interface ProductListing {
   key: string;
@@ -21,16 +23,16 @@ interface ProductListing {
   representative: Product;
 }
 
-const getListingImages = (products: Product[]) => Array.from(new Set(
-  products.flatMap(product => product.gallery?.length ? product.gallery : [product.imageUrl]).filter(Boolean)
-));
+interface HomepageAd {
+  id: string;
+  image_url: string;
+}
 
 interface HomePageProps {
   products: Product[];
   onNavigate: (page: ActivePage) => void;
   onSelectProduct: (product: Product) => void;
   onSearchOrder: (query: string) => void;
-  onOpenShare: () => void;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -38,11 +40,28 @@ export const HomePage: React.FC<HomePageProps> = ({
   onNavigate,
   onSelectProduct,
   onSearchOrder,
-  onOpenShare,
 }) => {
   const { activeGroups } = useArtistGroups();
   const [selectedArtistTab, setSelectedArtistTab] = useState<Artist>('ALL');
+  const [homepageAds, setHomepageAds] = useState<HomepageAd[]>([]);
+  const [homepageAdIndex, setHomepageAdIndex] = useState(0);
   const [listingImageIndices, setListingImageIndices] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    let isActive = true;
+    void supabase.from('homepage_ads').select('id,image_url').eq('is_active', true).order('sort_order').then(({ data }) => {
+      if (isActive) setHomepageAds((data || []) as HomepageAd[]);
+    });
+    return () => { isActive = false; };
+  }, []);
+
+  useEffect(() => {
+    if (homepageAds.length < 2) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setHomepageAdIndex(index => (index + 1) % homepageAds.length);
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [homepageAds.length]);
   
   // 專屬藝人專區：可以修改團體 (Requirement 8)
   const [myFavoriteArtists, setMyFavoriteArtists] = useState<string[]>(() => {
@@ -84,12 +103,16 @@ export const HomePage: React.FC<HomePageProps> = ({
     : activeProducts.filter(p => p.artist === selectedArtistTab);
   const filteredListings: ProductListing[] = Array.from(
     filteredProducts.reduce((groups, product) => {
-      const key = product.listingGroupId || product.id;
+      const key = getProductListingKey(product);
       const listing = groups.get(key) || { key, products: [], representative: product };
       listing.products.push(product);
       groups.set(key, listing);
       return groups;
     }, new Map<string, ProductListing>()).values()
+  ).map(listing => {
+    const orderedProducts = sortProductListingItems(listing.products);
+    return { ...listing, products: orderedProducts, representative: orderedProducts[0] || listing.representative };
+  }
   );
 
   const selectedFavoriteArtists = myFavoriteArtists.filter(name => activeGroups.some(group => group.name === name));
@@ -110,14 +133,20 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   return (
     <div className="space-y-12 sm:space-y-16">
-      {/* 每一頁都要有頁面標題與描述 (Requirement 1: 敘述完整刪除，標題改JYP藝人官方周邊) */}
-      <PageHeader
-        title="JYP藝人官方周邊"
-        tag="2026 最新官方團務進行中"
-        actionText="瀏覽全部周邊 →"
-        onActionClick={() => onNavigate('products')}
-        onOpenShareModal={onOpenShare}
-      />
+      {homepageAds.length > 0 && (
+        <section aria-label="首頁廣告" className="w-full px-0 flex justify-center">
+          <div className={`relative overflow-hidden rounded-3xl border border-slate-200 bg-slate-100 shadow-sm ${homepageAds.length > 1 ? 'w-[min(90vw,1000px)] aspect-[19/10]' : 'w-[min(75vw,700px)] aspect-[4/3]'}`}>
+            <img src={homepageAds[homepageAdIndex % homepageAds.length].image_url} alt="首頁廣告" loading={homepageAdIndex === 0 ? 'eager' : 'lazy'} decoding="async" className={`absolute top-0 z-10 h-full object-contain ${homepageAds.length > 1 ? 'left-1/2 w-[70%] -translate-x-1/2' : 'left-0 w-full'}`} />
+            {homepageAds.length > 1 && <>
+              <button type="button" aria-label="上一張廣告" onClick={() => setHomepageAdIndex(index => (index - 1 + homepageAds.length) % homepageAds.length)} className="absolute left-2 top-1/2 z-20 -translate-y-1/2 rounded-full bg-slate-900/65 p-2 text-white shadow hover:bg-slate-900/85"><ChevronLeft className="h-5 w-5" /></button>
+              <button type="button" aria-label="下一張廣告" onClick={() => setHomepageAdIndex(index => (index + 1) % homepageAds.length)} className="absolute right-2 top-1/2 z-20 -translate-y-1/2 rounded-full bg-slate-900/65 p-2 text-white shadow hover:bg-slate-900/85"><ChevronRight className="h-5 w-5" /></button>
+              <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 gap-2 rounded-full bg-slate-900/35 px-3 py-2">
+                {homepageAds.map((ad, index) => <button key={ad.id} type="button" aria-label={`第 ${index + 1} 張廣告`} onClick={() => setHomepageAdIndex(index)} className={`h-2.5 w-2.5 rounded-full ${index === homepageAdIndex % homepageAds.length ? 'bg-white' : 'bg-white/50'}`} />)}
+              </div>
+            </>}
+          </div>
+        </section>
+      )}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
         {/* TOP SOCIAL & QUICK ACTION BAR */}
@@ -133,7 +162,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               <span>LINE 官方帳號：<strong>@278mcove</strong></span>
             </a>
             <a
-              href="https://www.threads.net/@___tototoo__once"
+              href={THREADS_PROFILE_URL}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-xs sm:text-sm font-semibold transition-colors"
@@ -250,7 +279,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                     <span className="text-xs text-slate-400 self-center">
-                      現正開放 {artistProducts.length} 款周邊集單
+                      現正開放 {artistProducts.length} 款周邊
                     </span>
                   </div>
                 </div>
@@ -269,9 +298,6 @@ export const HomePage: React.FC<HomePageProps> = ({
               <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mt-2">
                 現正進行中官方團務
               </h2>
-              <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                限量官方特典卡送完即止，達成成團目標即刻向首爾官方鎖單
-              </p>
             </div>
 
             {/* Artist filter tabs */}
@@ -303,8 +329,10 @@ export const HomePage: React.FC<HomePageProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                 {filteredListings.slice(0, 8).map(listing => {
               const product = listing.representative;
-              const listingImages = getListingImages(listing.products);
+              const listingImages = getProductListingGallery(listing.products);
               const listingImageIndex = Math.min(listingImageIndices[listing.key] || 0, listingImages.length - 1);
+              const releaseTimes = Array.from(new Set(listing.products.map(item => item.releaseDateText?.trim()).filter((value): value is string => Boolean(value))));
+              const unpublishTimes = Array.from(new Set(listing.products.map(item => item.unpublishAt?.trim()).filter((value): value is string => Boolean(value))));
               const prices = listing.products.map(item => item.price);
               const minPrice = Math.min(...prices);
               const maxPrice = Math.max(...prices);
@@ -316,21 +344,30 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <div>
                     {/* Image & Badges */}
                     <div className="relative aspect-square w-full overflow-hidden bg-slate-100">
-                      <img
-                        src={listingImages[listingImageIndex] || product.imageUrl}
-                        alt={product.listingGroupId ? product.campaign || product.title : product.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        referrerPolicy="no-referrer"
-                      />
+                      <div
+                        data-gallery-track
+                        className="absolute inset-0 flex overflow-x-auto overscroll-x-contain snap-x snap-mandatory touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                        onScroll={event => {
+                          const nextIndex = Math.round(event.currentTarget.scrollLeft / event.currentTarget.clientWidth);
+                          if (nextIndex !== listingImageIndex) setListingImageIndices(current => ({ ...current, [listing.key]: nextIndex }));
+                        }}
+                      >
+                        {listingImages.map((image, imageIndex) => (
+                          <img
+                            key={`${image}-${imageIndex}`}
+                            src={image}
+                            alt={`${product.listingGroupId ? product.campaign || product.title : product.title} 圖片 ${imageIndex + 1}`}
+                            className="h-full w-full shrink-0 snap-center object-cover"
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                          />
+                        ))}
+                      </div>
                       <div className="absolute top-2.5 left-2.5 flex flex-col gap-1">
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shadow-xs ${getArtistColor(product.artist)}`}>
                           {product.artist}
                         </span>
-                        {product.status === 'closing_soon' && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white shadow-xs animate-pulse">
-                            即將結單
-                          </span>
-                        )}
                         {product.campaign && (
                           <span className="text-[9px] font-bold font-mono px-2 py-0.5 rounded-full bg-rose-600 text-white shadow-xs">
                             {product.campaign}
@@ -340,35 +377,44 @@ export const HomePage: React.FC<HomePageProps> = ({
                       <div className="absolute bottom-2.5 right-2.5 bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-medium px-2 py-0.5 rounded-md">
                         {product.category}
                       </div>
+                      {listingImages.length > 1 && (
+                        <div className="absolute bottom-2.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-slate-950/45 px-3 py-2" aria-label="團務主圖切換">
+                          {listingImages.map((_, imageIndex) => (
+                            <button
+                              key={imageIndex}
+                              type="button"
+                              aria-label={`顯示第 ${imageIndex + 1} 張團務主圖`}
+                              aria-pressed={listingImageIndex === imageIndex}
+                              onClick={event => {
+                                const track = event.currentTarget.parentElement?.parentElement?.querySelector<HTMLElement>('[data-gallery-track]');
+                                if (track) track.scrollTo({ left: imageIndex * track.clientWidth, behavior: 'smooth' });
+                                setListingImageIndices(current => ({ ...current, [listing.key]: imageIndex }));
+                              }}
+                              className={`h-2.5 w-2.5 rounded-full border border-white/80 transition-all ${listingImageIndex === imageIndex ? 'scale-110 bg-white' : 'bg-white/50'}`}
+                            />
+                          ))}
+                        </div>
+                      )}
                     </div>
-
-                    {listingImages.length > 1 && (
-                      <div className="flex gap-1.5 overflow-x-auto px-3 pt-3" aria-label="本主題商品圖片">
-                        {listingImages.map((image, imageIndex) => (
-                          <button
-                            key={`${image}-${imageIndex}`}
-                            type="button"
-                            onClick={() => setListingImageIndices(current => ({ ...current, [listing.key]: imageIndex }))}
-                            aria-label={`顯示第 ${imageIndex + 1} 張商品圖片`}
-                            aria-pressed={listingImageIndex === imageIndex}
-                            className={`h-12 w-12 shrink-0 overflow-hidden rounded-lg border-2 ${listingImageIndex === imageIndex ? 'border-rose-500' : 'border-slate-200'}`}
-                          >
-                            <img src={image} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
 
                     {/* Content */}
                     <div className="p-4 space-y-2.5">
-                      <h3 className="text-sm font-bold text-slate-900 line-clamp-2 leading-snug group-hover:text-rose-600 transition-colors">
-                        {product.listingGroupId ? product.campaign || product.title : product.title}
-                      </h3>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="min-w-0 flex-1 text-sm font-bold text-slate-900 line-clamp-2 leading-snug group-hover:text-rose-600 transition-colors">
+                          {product.listingGroupId ? product.campaign || product.title : product.title}
+                        </h3>
+                        <div className="w-[46%] shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[9px] leading-tight text-slate-600">
+                          <p><span className="font-semibold text-slate-700">官方出貨：</span>{releaseTimes.length ? releaseTimes.join('、') : '未設定'}</p>
+                          <p className="mt-1"><span className="font-semibold text-slate-700">預計下架：</span>{unpublishTimes.length ? unpublishTimes.join('、') : '未設定'}</p>
+                        </div>
+                      </div>
 
                       {/* POB Feature */}
-                      <p className="text-[11px] text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200/60 leading-tight">
-                        🎁 {product.pobDetail}
-                      </p>
+                      {product.pobDetail?.trim() && product.pobDetail.trim() !== '無' && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200/60 leading-tight">
+                          🎁 {product.pobDetail}
+                        </p>
+                      )}
 
                     </div>
                   </div>
@@ -422,17 +468,14 @@ export const HomePage: React.FC<HomePageProps> = ({
             <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
               透明安心的 4 步跟團流程
             </h2>
-            <p className="text-xs sm:text-sm text-slate-400">
-              免繁雜會員註冊即可快速下單，每一步都有專屬進度更新
-            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             {[
-              { step: '01', title: '選定周邊與成員規格', desc: '選擇心儀藝人、款式與成員版本（可選排卡或全套特典），確認價格與截單日期。' },
+              { step: '01', title: '選定周邊與成員規格', desc: '選擇心儀藝人、款式與成員版本（可選排卡或不代拆），確認商品資訊與價格。' },
               { step: '02', title: '選擇轉帳或貨付', desc: '選擇轉帳可在會員中心訂單查看匯款資料；貨付請先聯繫官方 LINE 確認。轉帳填寫末五碼後，約 1-2 天完成對帳。' },
-              { step: '03', title: '官方鎖單與國際空運', desc: '結單後由首爾官方原廠出貨，定期於官網批次物流進度更新。' },
-              { step: '04', title: '抵台品檢開立賣貨便', desc: '海關清關完成後進行高標準品檢，開立 7-11 賣貨便二補專屬賣場寄出。' },
+              { step: '03', title: '官方下單與國際空運', desc: '收到訂單後安排向官方採購，定期於官網更新物流進度。' },
+              { step: '04', title: '抵台品檢安排寄送', desc: '海關清關完成後進行品檢，依下單時選擇的寄送方式安排出貨。' },
             ].map((st, i) => (
               <div key={i} className="p-6 rounded-2xl bg-white/5 border border-white/10 space-y-3">
                 <span className="text-2xl font-black font-mono text-rose-400">{st.step}</span>

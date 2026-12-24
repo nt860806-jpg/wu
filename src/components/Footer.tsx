@@ -1,15 +1,13 @@
 import React from 'react';
-import { Sparkles, ShieldCheck, Heart, AtSign, MapPin, Clock, MessageSquare, Instagram, ExternalLink } from 'lucide-react';
-import { BRAND_CONFIG } from '../data/mockData';
-import { ActivePage, UserProfile } from '../types';
+import { ShieldCheck, Heart, AtSign, MapPin, Clock, MessageSquare, Instagram, ExternalLink } from 'lucide-react';
+import { BRAND_CONFIG, THREADS_PROFILE_URL } from '../data/mockData';
+import { ActivePage } from '../types';
 
 interface FooterProps {
   onNavigate: (page: ActivePage) => void;
-  onOpenShare: () => void;
-  currentUser?: UserProfile;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShare, currentUser }) => {
+export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
   return (
     <footer className="bg-slate-900 text-slate-300 border-t border-slate-800 pt-16 pb-12 mt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -25,12 +23,9 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShare, current
                 追星便利店
               </span>
             </div>
-            <p className="text-sm text-slate-400 leading-relaxed pr-4">
-              {BRAND_CONFIG.tagline}。致力於為每位粉絲提供最高規格、安心透明的官方周邊預購與集單服務，所有通路採購皆保證 100% 反映韓國銷量榜單。
-            </p>
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <a
-                href="https://threads.net"
+                href={THREADS_PROFILE_URL}
                 target="_blank"
                 rel="noreferrer"
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-white flex items-center gap-1.5 transition-colors border border-slate-700"
@@ -38,14 +33,6 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShare, current
                 <span>Threads: {BRAND_CONFIG.contact.threads}</span>
                 <ExternalLink className="w-3 h-3 text-slate-400" />
               </a>
-              <button
-                type="button"
-                onClick={onOpenShare}
-                className="px-3 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 hover:text-rose-200 text-xs font-medium flex items-center gap-1.5 transition-colors border border-rose-800/60"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>社群分享預覽</span>
-              </button>
             </div>
           </div>
 
@@ -56,30 +43,23 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShare, current
             </h4>
             <ul className="space-y-2.5 text-sm text-slate-400">
               <li>
+                <button type="button" onClick={() => onNavigate('home')} className="hover:text-rose-400 transition-colors">
+                  首頁
+                </button>
+              </li>
+              <li>
                 <button type="button" onClick={() => onNavigate('products')} className="hover:text-rose-400 transition-colors">
-                  進行中周邊集單
+                  周邊介紹
                 </button>
               </li>
-              <li>
-                <button type="button" onClick={() => onNavigate('order-status')} className="hover:text-rose-400 transition-colors">
-                  訂單查詢與對帳
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => onNavigate('shipping')} className="hover:text-rose-400 transition-colors">
-                  批次海關出貨看板
-                </button>
-              </li>
-              {currentUser?.role === 'admin' && (
-                <li>
-                  <button type="button" onClick={() => onNavigate('admin')} className="hover:text-rose-400 transition-colors">
-                    團長管理後台
-                  </button>
-                </li>
-              )}
               <li>
                 <button type="button" onClick={() => onNavigate('login')} className="hover:text-rose-400 transition-colors">
                   會員中心
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => onNavigate('contact')} className="hover:text-rose-400 transition-colors">
+                  聯絡方式
                 </button>
               </li>
             </ul>
@@ -171,13 +151,13 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenShare, current
               © {new Date().getFullYear()} 追星便利店 官方藝人周邊集單所. 保留所有權利。
             </p>
             <p className="mt-1 text-slate-500 text-[11px]">
-              免責聲明：本網站為台灣粉絲自主營運之專業代購與集單服務社群，並非 JYP Entertainment 官方附屬機構。所有官方周邊商標及肖像權屬原所屬經紀公司及版權方所有。
+              免責聲明：本網站為台灣粉絲自主營運之代購與集單服務社群，並非 JYP Entertainment 官方附屬機構。所有官方周邊商標及肖像權屬原所屬經紀公司及版權方所有。
             </p>
           </div>
           <div className="flex items-center gap-4 shrink-0 text-slate-400">
             <span className="flex items-center gap-1">
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              100% 韓國正品直購
+              100% 官網購買
             </span>
             <span className="flex items-center gap-1">
               <Heart className="w-4 h-4 text-rose-400" />

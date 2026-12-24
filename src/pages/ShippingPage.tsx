@@ -19,13 +19,11 @@ import { PageHeader } from '../components/PageHeader';
 interface ShippingPageProps {
   batches: ShippingBatch[];
   onNavigate: (page: ActivePage) => void;
-  onOpenShare: () => void;
 }
 
 export const ShippingPage: React.FC<ShippingPageProps> = ({
   batches,
   onNavigate,
-  onOpenShare,
 }) => {
   const [selectedBatchId, setSelectedBatchId] = useState<string>(batches[0]?.id || '');
   const [searchTracking, setSearchTracking] = useState('');
@@ -37,22 +35,26 @@ export const ShippingPage: React.FC<ShippingPageProps> = ({
       case 'order_created':
         return { text: '1. 訂單成立', color: 'bg-amber-50 text-amber-800 border-amber-200' };
       case 'payment_verifying':
-        return { text: '2. 匯款核對', color: 'bg-blue-50 text-blue-800 border-blue-200' };
+        return { text: '2. 核對完成', color: 'bg-blue-50 text-blue-800 border-blue-200' };
       case 'procuring':
-        return { text: '3. 官方採購中', color: 'bg-indigo-50 text-indigo-800 border-indigo-200' };
+        return { text: '2. 核對完成', color: 'bg-blue-50 text-blue-800 border-blue-200' };
       case 'ordered':
-        return { text: '4. 已下單', color: 'bg-cyan-50 text-cyan-800 border-cyan-200' };
+        return { text: '3. 已下單', color: 'bg-cyan-50 text-cyan-800 border-cyan-200' };
       case 'shipped_kr':
-        return { text: '5. 已出貨(韓方)', color: 'bg-sky-50 text-sky-800 border-sky-200' };
+        return { text: '4. 已出貨(韓方)', color: 'bg-sky-50 text-sky-800 border-sky-200' };
       case 'warehouse':
-        return { text: '6. 集運倉', color: 'bg-teal-50 text-teal-800 border-teal-200' };
+        return { text: '5. 集運倉', color: 'bg-teal-50 text-teal-800 border-teal-200' };
       case 'flight_transit':
-        return { text: '7. 國際航班在途中', color: 'bg-purple-50 text-purple-800 border-purple-200' };
+        return { text: '6. 國際航班在途中', color: 'bg-purple-50 text-purple-800 border-purple-200' };
       case 'taiwan_customs_sorting':
-        return { text: '8. 抵台品檢理貨', color: 'bg-rose-50 text-rose-800 border-rose-200' };
+        return { text: '7. 抵台品檢理貨', color: 'bg-rose-50 text-rose-800 border-rose-200' };
+      case 'taiwan_sorting_completed':
+        return { text: '8. 理貨完畢', color: 'bg-orange-100 text-orange-900 border-orange-300 font-bold' };
       case 'domestic_shipping':
       case 'shipping_out':
-        return { text: '9. 超商寄送 (賣貨便)', color: 'bg-emerald-100 text-emerald-900 border-emerald-300 font-bold' };
+        return { text: '9. 配送中', color: 'bg-emerald-100 text-emerald-900 border-emerald-300 font-bold' };
+      case 'shipment_completed':
+        return { text: '10. 出貨完畢', color: 'bg-slate-100 text-slate-800 border-slate-300 font-bold' };
       default:
         return { text: '進行中', color: 'bg-slate-100 text-slate-700 border-slate-200' };
     }
@@ -65,9 +67,6 @@ export const ShippingPage: React.FC<ShippingPageProps> = ({
         title="國際物流進度與批次出貨看板"
         description="堅持全程透明化作業！公開每批 JYP 官方團務的韓國提單資訊、航空班機、台灣海關報關放行時間及新北理貨中心包裝出貨進度。隨時掌握您的珍貴周邊動態。"
         tag="官方透明團務物流"
-        actionText="查詢個人訂單狀況"
-        onActionClick={() => onNavigate('order-status')}
-        onOpenShareModal={onOpenShare}
       />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
