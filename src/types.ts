@@ -59,6 +59,8 @@ export interface Product {
   memberStockRemaining?: Record<string, number>;
   /** Stored in products.data JSONB and scoped to this campaign's bonus-card rules. */
   bonusCardTriggerMode?: 'none' | 'spend' | 'quantity';
+  /** Independent official bonus-card series within this Artist + Campaign. */
+  bonusCardGroups?: BonusCardGroup[];
   bonusCardThreshold?: number;
   bonusCardThresholdCurrency?: 'TWD' | 'KRW' | 'JPY';
   bonusCardQuantityStep?: number;
@@ -102,6 +104,36 @@ export interface Product {
   archived?: boolean;
   /** Campaign-wide checkout reserve: deduct NT$20 from first payment and add it to second payment. */
   deductShippingToSecondPayment?: boolean;
+}
+
+export interface BonusCardGroup {
+  id: string;
+  name: string;
+  triggerMode: 'spend' | 'quantity';
+  threshold?: number;
+  thresholdCurrency?: 'TWD' | 'KRW' | 'JPY';
+  quantityStep?: number;
+  quantityAward?: number;
+  eligibleProductIds: string[];
+  setSize: number;
+  reserveSets: number;
+  members: string[];
+  inventory?: Record<string, number>;
+  allocation?: {
+    createdAt: string;
+    lockedAt?: string;
+    buyers: Record<string, { email: string; nickname: string; entitledQuota?: number; quota: number; mode?: 'preference' | 'all_members' | 'sealed'; memberOrder?: string[]; sealedQuantity?: number; received: string[] }>;
+    remaining: Record<string, number>;
+    shortfall?: string;
+  };
+}
+
+export interface BonusCardGroupChoice {
+  groupName?: string;
+  entitledQuantity: number;
+  mode: 'preference' | 'all_members' | 'sealed';
+  memberOrder?: string[];
+  notes?: string;
 }
 
 export interface CartItem {
@@ -275,6 +307,8 @@ export interface Order {
   notes?: string;
   pobPreference?: string; // 整筆訂單之特典順序
   bonusCardPreference?: string;
+  /** Per-series choices. Legacy single-series orders continue to use the fields below. */
+  bonusCardGroupChoices?: Record<string, BonusCardGroupChoice>;
   /** Cumulative earned quantity shown at checkout for this Artist + Campaign. */
   bonusCardEntitledQuantity?: number;
   bonusCardMode?: 'preference' | 'all_members' | 'sealed';
