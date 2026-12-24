@@ -21,4 +21,4 @@
 - 推送 GitHub `main` 會自動部署 Vercel 正式站；不得把尚未確認的新功能直接推上 `main`。
 - 新功能一律從最新 `main` 開功能分支，在分支上 commit、push，並部署 Vercel Preview 供使用者確認。使用者確認 Preview 後才可合併 `main`；合併前先完成該功能所需的正式 Supabase migration。
 - migration 要同步記錄是否已套用到 Supabase 正式專案，未套用的要明說。未經使用者確認，不得套用 migration 或合併到 `main`。
-- **目前版本狀態（2026/12/24）**：未完成的多特典組功能保留在 `feature/multi-bonus-card-groups`；GitHub `main` 已回到 2026/12/21 基準程式碼，Vercel 正式站目前仍指向 2026/12/21 部署，等待本次 `main` 推送自動部署完成。此期間不要另行部署、回滾或覆寫正式站；多特典組須在功能分支完成並經使用者確認，再按上述 migration、合併流程處理。
+- **目前版本狀態（2026/12/24）**：使用者已確認多特典組 Preview。功能在 `feature/multi-bonus-card-groups`，固定 Preview 網址為 `twice-admin-preview-tzu1.vercel.app`。Supabase 正式專案 `twice-shared-data` 已套用 `202612210001_member_edit_bonus_card_groups.sql` 與 `202612240001_backfill_legacy_bonus_card_groups.sql`；回填檢查為 28 筆舊設定、0 筆缺少舊制特典組，530 筆訂單資料摘要前後一致。詳見 `supabase/MIGRATION_STATUS.md`。
