@@ -20,5 +20,6 @@
 - 不要用舊預覽版或舊 commit 當基準；正式站比 GitHub 新時，先把正式站原始碼取回推上 GitHub，再動手。
 - 推送 GitHub `main` 會自動部署 Vercel 正式站；不得把尚未確認的新功能直接推上 `main`。
 - 新功能一律從最新 `main` 開功能分支，在分支上 commit、push，並部署 Vercel Preview 供使用者確認。使用者確認 Preview 後才可合併 `main`；合併前先完成該功能所需的正式 Supabase migration。
+- 本專案後續所有修改固定在 `fix/admin-order-label-and-completed-actions` 分支，不另開分支，也不直接推送 `main`。Preview 一律更新到固定網址 `twice-admin-preview-tzu1.vercel.app`，對使用者只提供此固定網址；新部署完成後需將固定網址指向最新 Preview。
 - migration 要同步記錄是否已套用到 Supabase 正式專案，未套用的要明說。未經使用者確認，不得套用 migration 或合併到 `main`。
 - **目前版本狀態（2026/12/24）**：未完成的多特典組功能保留在 `feature/multi-bonus-card-groups`；GitHub `main` 已回到 2026/12/21 基準程式碼，Vercel 正式站目前仍指向 2026/12/21 部署，等待本次 `main` 推送自動部署完成。此期間不要另行部署、回滾或覆寫正式站；多特典組須在功能分支完成並經使用者確認，再按上述 migration、合併流程處理。
