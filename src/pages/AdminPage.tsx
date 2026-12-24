@@ -172,8 +172,7 @@ const getOriginalOrderAmount = (order: Order): number => Math.max(
 
 const getAdminBonusCardChoiceLabel = (order: Order) =>
   formatBonusCardChoice(getBonusCardChoice(order))
-    .replace('排志願序（一般分配）', '')
-    .replace(/^｜/, '');
+    .replace('（一般分配）', '');
 
 const R2_IMAGE_MIGRATION_STORAGE_KEY = 'twice-r2-existing-image-migration-v1';
 
@@ -4984,7 +4983,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             )}
 
-            {(editingOrder.bonusCardPreference || editingOrder.bonusCardMode || editingOrder.pobPreference) && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"><strong>官方特典／滿額卡：</strong>{editingOrder.bonusCardEntitledQuantity !== undefined ? `累計應得 ${editingOrder.bonusCardEntitledQuantity} 張・` : ''}{editingOrder.bonusCardPreference || editingOrder.bonusCardMode ? getAdminBonusCardChoiceLabel(editingOrder) : cleanPobDisplay(editingOrder.pobPreference)}</div>}
+            {(editingOrder.bonusCardPreference || editingOrder.bonusCardMode || editingOrder.pobPreference) && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"><strong>官方特典／滿額卡：</strong>{editingOrder.bonusCardEntitledQuantity !== undefined ? `累計應得 ${editingOrder.bonusCardEntitledQuantity} 張・` : ''}{getAdminBonusCardChoiceLabel(editingOrder)}</div>}
 
             <section className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
               <h4 className="text-[11px] font-bold text-slate-700">訂單商品明細</h4>
