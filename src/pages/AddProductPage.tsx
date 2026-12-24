@@ -657,6 +657,21 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     const primaryImage = galleryImages[0] || '';
 
     const originalBonusMode = editingProduct?.bonusCardTriggerMode || (editingProduct?.bonusCardThreshold ? 'spend' : 'none');
+    const firstBonusGroup = editingProduct?.bonusCardGroups?.[0];
+    const firstBonusGroupId = firstBonusGroup?.id || `legacy-${artist}-${campaign.trim() || '10th_Anniversary'}`;
+    const firstBonusEligibleIds = bonusCardRewardProductIds.filter(id => productDrafts.some(item => item.id === id));
+    const firstBonusGroupUnchanged = Boolean(firstBonusGroup)
+      && firstBonusGroup.id === firstBonusGroupId
+      && firstBonusGroup.name === (bonusCardGroupName.trim() || '原有特典組')
+      && firstBonusGroup.triggerMode === bonusCardTriggerMode
+      && firstBonusGroup.threshold === (bonusCardTriggerMode === 'spend' ? bonusCardThreshold : undefined)
+      && firstBonusGroup.thresholdCurrency === (bonusCardTriggerMode === 'spend' ? bonusCardThresholdCurrency || 'TWD' : undefined)
+      && firstBonusGroup.quantityStep === (bonusCardTriggerMode === 'quantity' ? bonusCardQuantityStep : undefined)
+      && firstBonusGroup.quantityAward === (bonusCardTriggerMode === 'quantity' ? bonusCardQuantityAward : undefined)
+      && JSON.stringify(firstBonusGroup.eligibleProductIds) === JSON.stringify(firstBonusEligibleIds)
+      && firstBonusGroup.setSize === bonusCardSetSize
+      && firstBonusGroup.reserveSets === bonusCardReserveSets
+      && JSON.stringify(firstBonusGroup.members) === JSON.stringify(cardMembers);
       const bonusCardSettingsUnchanged = Boolean(editingProduct)
       && originalBonusMode === bonusCardTriggerMode
       && (editingProduct?.bonusCardThreshold || undefined) === (bonusCardTriggerMode === 'spend' ? bonusCardThreshold : undefined)
@@ -669,7 +684,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       && (editingProduct?.bonusCardReserveSets || 0) === (bonusCardTriggerMode !== 'none' ? bonusCardReserveSets : 0);
     const bonusCardGroups = [
       ...(bonusCardTriggerMode === 'none' ? [] : [{
-        id: editingProduct?.bonusCardGroups?.[0]?.id || `legacy-${artist}-${campaign.trim() || '10th_Anniversary'}`,
+        id: firstBonusGroupId,
         name: bonusCardGroupName.trim() || '原有特典組',
         triggerMode: bonusCardTriggerMode as 'spend' | 'quantity',
         threshold: bonusCardTriggerMode === 'spend' ? bonusCardThreshold : undefined,
@@ -678,14 +693,15 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
         quantityAward: bonusCardTriggerMode === 'quantity' ? bonusCardQuantityAward : undefined,
         eligibleProductIds: bonusCardRewardProductIds.filter(id => productDrafts.some(item => item.id === id)),
         setSize: bonusCardSetSize, reserveSets: bonusCardReserveSets, members: cardMembers,
-        inventory: bonusCardSettingsUnchanged ? editingProduct?.bonusCardInventory : undefined,
-        allocation: bonusCardSettingsUnchanged ? editingProduct?.bonusCardAllocation : undefined,
+        updatedAt: firstBonusGroupUnchanged ? firstBonusGroup?.updatedAt : new Date().toISOString(),
+        inventory: firstBonusGroupUnchanged ? firstBonusGroup?.inventory ?? editingProduct?.bonusCardInventory : undefined,
+        allocation: firstBonusGroupUnchanged ? firstBonusGroup?.allocation ?? editingProduct?.bonusCardAllocation : undefined,
       }]),
       ...additionalBonusGroups.map(group => {
         const members = parseMemberOptions(group.membersText);
         const old = editingProduct?.bonusCardGroups?.find(value => value.id === group.id);
         const unchanged = Boolean(old) && old?.name === group.name && old.triggerMode === group.triggerMode && old.threshold === (group.triggerMode === 'spend' ? group.threshold : undefined) && old.thresholdCurrency === (group.triggerMode === 'spend' ? group.thresholdCurrency : undefined) && old.quantityStep === (group.triggerMode === 'quantity' ? group.quantityStep : undefined) && old.quantityAward === (group.triggerMode === 'quantity' ? group.quantityAward : undefined) && JSON.stringify(old.eligibleProductIds) === JSON.stringify(group.eligibleProductIds) && old.setSize === group.setSize && old.reserveSets === group.reserveSets && JSON.stringify(old.members) === JSON.stringify(members);
-        return { id: group.id, name: group.name.trim() || '特典組', triggerMode: group.triggerMode, threshold: group.triggerMode === 'spend' ? group.threshold : undefined, thresholdCurrency: group.triggerMode === 'spend' ? group.thresholdCurrency : undefined, quantityStep: group.triggerMode === 'quantity' ? group.quantityStep : undefined, quantityAward: group.triggerMode === 'quantity' ? group.quantityAward : undefined, eligibleProductIds: group.eligibleProductIds.filter(id => productDrafts.some(item => item.id === id)), setSize: group.setSize, reserveSets: group.reserveSets, members, inventory: unchanged ? old?.inventory : undefined, allocation: unchanged ? old?.allocation : undefined };
+        return { id: group.id, name: group.name.trim() || '特典組', triggerMode: group.triggerMode, threshold: group.triggerMode === 'spend' ? group.threshold : undefined, thresholdCurrency: group.triggerMode === 'spend' ? group.thresholdCurrency : undefined, quantityStep: group.triggerMode === 'quantity' ? group.quantityStep : undefined, quantityAward: group.triggerMode === 'quantity' ? group.quantityAward : undefined, eligibleProductIds: group.eligibleProductIds.filter(id => productDrafts.some(item => item.id === id)), setSize: group.setSize, reserveSets: group.reserveSets, members, updatedAt: unchanged ? old?.updatedAt : new Date().toISOString(), inventory: unchanged ? old?.inventory : undefined, allocation: unchanged ? old?.allocation : undefined };
       }),
     ];
     const commonProductFields: Omit<Product, 'id' | 'title' | 'price' | 'originalPrice' | 'krwPrice' | 'jpyPrice' | 'targetUnits' | 'memberOptions'> = {

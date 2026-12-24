@@ -62,7 +62,7 @@ const BonusGroupAllocation: React.FC<{ product: Product; group: BonusCardGroup; 
     const result = allocateByPreference(group.members, available, buyers, { setSize: group.setSize || group.members.length, prioritizeCompleteSet: true });
     const savedAllocation = { createdAt: new Date().toISOString(), buyers: Object.fromEntries(buyers.map(buyer => [buyer.key, { email: buyer.email, nickname: buyer.nickname, quota: buyer.quota, entitledQuota: buyer.entitledQuota, mode: buyer.mode, memberOrder: buyer.preferences, sealedQuantity: buyer.sealedQuantity, received: result.assigned[buyer.key] || [] }])), remaining: result.remaining, shortfall: Object.values(result.shortfall).some(value => value > 0) ? '庫存有配發缺額，請檢查此特典組的成員庫存。' : undefined };
     const groups = product.bonusCardGroups?.length ? product.bonusCardGroups : getBonusCardGroups([product], artist, campaign);
-    const updatedGroups = groups.map(item => item.id === group.id ? { ...item, inventory, allocation: savedAllocation } : item);
+    const updatedGroups = groups.map(item => item.id === group.id ? { ...item, updatedAt: savedAllocation.createdAt, inventory, allocation: savedAllocation } : item);
     const saved = await onUpdateProduct({ ...product, bonusCardGroups: updatedGroups, ...(legacy ? { bonusCardInventory: inventory, bonusCardAllocation: savedAllocation } : {}) });
     setWorking(false);
     if (!saved) window.alert(`「${group.name}」分配儲存失敗，請重新整理後再試。`);
@@ -72,8 +72,9 @@ const BonusGroupAllocation: React.FC<{ product: Product; group: BonusCardGroup; 
     if (lock && !window.confirm(`確認鎖定「${group.name}」分配結果？鎖定後買家無法修改此組志願。`)) return;
     setWorking(true);
     const groups = product.bonusCardGroups?.length ? product.bonusCardGroups : getBonusCardGroups([product], artist, campaign);
+    const updatedAt = new Date().toISOString();
     const updatedGroups = groups.map(item => item.id === group.id && item.allocation
-      ? { ...item, allocation: { ...item.allocation, lockedAt: lock ? new Date().toISOString() : undefined } }
+      ? { ...item, updatedAt, allocation: { ...item.allocation, lockedAt: lock ? updatedAt : undefined } }
       : item);
     const updatedLegacy = legacy && product.bonusCardAllocation
       ? { ...product.bonusCardAllocation, lockedAt: lock ? new Date().toISOString() : undefined }

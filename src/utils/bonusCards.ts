@@ -2,6 +2,11 @@ import { BonusCardGroup, Order, Product } from '../types';
 
 export type BonusCardMode = 'preference' | 'all_members' | 'sealed';
 
+const groupRevision = (group: BonusCardGroup) => {
+  const timestamp = group.updatedAt || group.allocation?.lockedAt || group.allocation?.createdAt;
+  return timestamp ? Date.parse(timestamp) || 0 : 0;
+};
+
 export interface BonusCardChoice {
   mode: BonusCardMode;
   memberOrder: string[];
@@ -12,10 +17,18 @@ export interface BonusCardChoice {
 export const getBonusCardGroups = (products: Product[], artist: string, campaign: string): BonusCardGroup[] => {
   const scoped = products.filter(product => product.artist === artist && product.campaign === campaign && !product.archived);
   const stored = scoped.flatMap(product => product.bonusCardGroups || []);
-  if (stored.length) return Array.from(new Map(stored.map(group => [group.id, group])).values());
+  const groupsById = new Map<string, BonusCardGroup>();
+  for (const group of stored) {
+    const current = groupsById.get(group.id);
+    const currentRevision = current ? groupRevision(current) : -1;
+    const nextRevision = groupRevision(group);
+    if (!current || nextRevision > currentRevision || (nextRevision === currentRevision && group.allocation && !current.allocation)) {
+      groupsById.set(group.id, group);
+    }
+  }
   const legacy = scoped.find(product => (product.bonusCardTriggerMode ? product.bonusCardTriggerMode !== 'none' : (product.bonusCardThreshold || 0) > 0) && product.bonusCardMembers?.length);
-  if (!legacy) return [];
-  return [{
+  if (!legacy) return Array.from(groupsById.values());
+  const legacyGroup: BonusCardGroup = {
     id: `legacy-${artist}-${campaign}`,
     name: '原有特典組',
     triggerMode: legacy.bonusCardTriggerMode === 'quantity' ? 'quantity' : 'spend',
@@ -31,7 +44,9 @@ export const getBonusCardGroups = (products: Product[], artist: string, campaign
     members: legacy.bonusCardMembers || [],
     inventory: legacy.bonusCardInventory,
     allocation: legacy.bonusCardAllocation,
-  }];
+  };
+  if (!groupsById.has(legacyGroup.id)) groupsById.set(legacyGroup.id, legacyGroup);
+  return Array.from(groupsById.values());
 };
 
 const splitOrder = (value: string) => value.split(/\s*(?:>|＞|、|,)\s*/).map(member => member.trim()).filter(Boolean);

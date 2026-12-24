@@ -109,6 +109,8 @@ export interface Product {
 export interface BonusCardGroup {
   id: string;
   name: string;
+  /** Most recent settings or allocation mutation, used to select one authoritative copy. */
+  updatedAt?: string;
   triggerMode: 'spend' | 'quantity';
   threshold?: number;
   thresholdCurrency?: 'TWD' | 'KRW' | 'JPY';
