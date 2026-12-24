@@ -30,6 +30,7 @@ declare
   v_expected_members integer;
   v_group record;
   v_group_choice jsonb;
+  v_group_id text;
   v_group_members jsonb;
   v_group_member_count integer;
   v_editable_statuses text[] := array[
@@ -46,8 +47,7 @@ begin
   end if;
   if p_bonus_card_mode in ('preference', 'sealed') and (
     jsonb_typeof(p_bonus_card_member_order) <> 'array'
-    or jsonb_array_length(p_bonus_card_member_order) <> 9
-    or (select count(distinct member) from jsonb_array_elements_text(p_bonus_card_member_order) as supplied(member)) <> 9
+    or (select count(distinct member) from jsonb_array_elements_text(coalesce(p_bonus_card_member_order, '[]'::jsonb)) as supplied(member)) <> jsonb_array_length(coalesce(p_bonus_card_member_order, '[]'::jsonb))
   ) then
     raise exception '排志願序與不代拆模式需完成 9 位不重複成員排序。';
   end if;
@@ -88,8 +88,7 @@ begin
     join public.products product on product.id = item.value ->> 'productId'
     cross join lateral jsonb_array_elements(coalesce(product.data -> 'bonusCardGroups', '[]'::jsonb)) as group_row(value)
   loop
-    v_group_choice := coalesce(p_bonus_card_group_choices ->> (v_group.definition ->> 'id'), null);
-    if v_group_choice is null then continue; end if;
+    if not coalesce(p_bonus_card_group_choices ? (v_group.definition ->> 'id'), false) then continue; end if;
     v_group_choice := p_bonus_card_group_choices -> (v_group.definition ->> 'id');
     if coalesce(v_group.definition -> 'allocation' ->> 'lockedAt', '') <> '' then
       raise exception '特典組「%」分配已鎖定，無法修改志願。', coalesce(v_group.definition ->> 'name', '未命名');
@@ -97,15 +96,31 @@ begin
     if coalesce(v_group_choice ->> 'mode', '') not in ('preference', 'all_members', 'sealed') then
       raise exception '特典組「%」模式無效。', coalesce(v_group.definition ->> 'name', '未命名');
     end if;
+    if v_group_choice ->> 'mode' = 'all_members' and coalesce((v_group.definition ->> 'allowAllMembers')::boolean, true) is not true then
+      raise exception '特典組「%」不開放全成員選項。', coalesce(v_group.definition ->> 'name', '未命名');
+    end if;
+    if v_group_choice ->> 'mode' = 'sealed' and coalesce((v_group.definition ->> 'allowSealed')::boolean, true) is not true then
+      raise exception '特典組「%」不開放不代拆選項。', coalesce(v_group.definition ->> 'name', '未命名');
+    end if;
     v_group_members := coalesce(v_group.definition -> 'members', '[]'::jsonb);
     v_group_member_count := case when jsonb_typeof(v_group_members) = 'array' then jsonb_array_length(v_group_members) else 0 end;
-    if v_group_choice ->> 'mode' in ('preference', 'sealed') and (
+    if v_group_choice ->> 'mode' in ('preference', 'sealed') and jsonb_typeof(v_group_choice -> 'memberOrder') is distinct from 'array' then
+      raise exception '特典組「%」志願格式無效。', coalesce(v_group.definition ->> 'name', '未命名');
+    end if;
+    if v_group_choice ->> 'mode' in ('preference', 'sealed') and coalesce((v_group.definition ->> 'preferenceRequired')::boolean, true) and (
       jsonb_typeof(v_group_choice -> 'memberOrder') <> 'array'
       or jsonb_array_length(v_group_choice -> 'memberOrder') <> v_group_member_count
       or (select count(distinct member) from jsonb_array_elements_text(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) as supplied(member)) <> v_group_member_count
       or exists (select 1 from jsonb_array_elements_text(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) as supplied(member) where not (v_group_members @> to_jsonb(supplied.member)))
     ) then
       raise exception '特典組「%」需完成全部 % 位成員的不重複排序。', coalesce(v_group.definition ->> 'name', '未命名'), v_group_member_count;
+    end if;
+    if v_group_choice ->> 'mode' in ('preference', 'sealed') and not coalesce((v_group.definition ->> 'preferenceRequired')::boolean, true) and (
+      jsonb_array_length(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) > v_group_member_count
+      or (select count(distinct member) from jsonb_array_elements_text(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) as supplied(member)) <> jsonb_array_length(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb))
+      or exists (select 1 from jsonb_array_elements_text(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) as supplied(member) where not (v_group_members @> to_jsonb(supplied.member)))
+    ) then
+      raise exception '特典組「%」志願需為有效且不重複的成員。', coalesce(v_group.definition ->> 'name', '未命名');
     end if;
   end loop;
   if exists (select 1 from jsonb_object_keys(coalesce(p_bonus_card_group_choices, '{}'::jsonb)) as keys(group_id) where group_id like 'legacy-%') then
@@ -114,12 +129,21 @@ begin
       join public.products product on product.id = item.value ->> 'productId'
       where coalesce(product.data -> 'bonusCardAllocation' ->> 'lockedAt', '') <> ''
     ) then raise exception '滿額卡分配已鎖定，無法修改志願。'; end if;
-    for v_group_choice in select value from jsonb_each(coalesce(p_bonus_card_group_choices, '{}'::jsonb)) where key like 'legacy-%' loop
+    for v_group_id, v_group_choice in select key, value from jsonb_each(coalesce(p_bonus_card_group_choices, '{}'::jsonb)) where key like 'legacy-%' loop
+      select product.data -> 'bonusCardMembers'
+        into v_group_members
+      from jsonb_array_elements(coalesce(v_order.data -> 'items', '[]'::jsonb)) as item(value)
+      join public.products product on product.id = item.value ->> 'productId'
+      where 'legacy-' || coalesce(product.data ->> 'artist', '') || '-' || coalesce(product.data ->> 'campaign', '') = v_group_id
+        and jsonb_typeof(product.data -> 'bonusCardMembers') = 'array'
+      limit 1;
+      v_group_member_count := case when jsonb_typeof(v_group_members) = 'array' then jsonb_array_length(v_group_members) else 9 end;
       if v_group_choice ->> 'mode' in ('preference', 'sealed') and (
         jsonb_typeof(v_group_choice -> 'memberOrder') <> 'array'
-        or jsonb_array_length(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) <> 9
-        or (select count(distinct member) from jsonb_array_elements_text(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) as supplied(member)) <> 9
-      ) then raise exception '原有特典組需完成 9 位成員的不重複排序。'; end if;
+        or jsonb_array_length(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) <> v_group_member_count
+        or (select count(distinct member) from jsonb_array_elements_text(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) as supplied(member)) <> v_group_member_count
+        or exists (select 1 from jsonb_array_elements_text(coalesce(v_group_choice -> 'memberOrder', '[]'::jsonb)) as supplied(member) where not (coalesce(v_group_members, '[]'::jsonb) @> to_jsonb(supplied.member)))
+      ) then raise exception '舊制特典組需完成全部 % 位成員的不重複排序。', v_group_member_count; end if;
     end loop;
   end if;
 

@@ -16,7 +16,7 @@ export interface BonusCardChoice {
 /** Return independent stored series, or translate the legacy campaign rule into one stable group. */
 export const getBonusCardGroups = (products: Product[], artist: string, campaign: string): BonusCardGroup[] => {
   const scoped = products.filter(product => product.artist === artist && product.campaign === campaign && !product.archived);
-  const stored = scoped.flatMap(product => product.bonusCardGroups || []);
+  const stored = scoped.flatMap(product => (product.bonusCardGroups || []).filter(group => (!group.artist || group.artist === artist) && (!group.campaign || group.campaign === campaign)));
   const groupsById = new Map<string, BonusCardGroup>();
   for (const group of stored) {
     const current = groupsById.get(group.id);
@@ -27,10 +27,12 @@ export const getBonusCardGroups = (products: Product[], artist: string, campaign
     }
   }
   const legacy = scoped.find(product => (product.bonusCardTriggerMode ? product.bonusCardTriggerMode !== 'none' : (product.bonusCardThreshold || 0) > 0) && product.bonusCardMembers?.length);
-  if (!legacy) return Array.from(groupsById.values());
+  if (!legacy) return Array.from(groupsById.values()).sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.name.localeCompare(b.name));
   const legacyGroup: BonusCardGroup = {
     id: `legacy-${artist}-${campaign}`,
-    name: '原有特典組',
+    artist,
+    campaign,
+    name: '舊制特典組',
     triggerMode: legacy.bonusCardTriggerMode === 'quantity' ? 'quantity' : 'spend',
     threshold: legacy.bonusCardThreshold,
     thresholdCurrency: legacy.bonusCardThresholdCurrency || 'TWD',
@@ -42,11 +44,18 @@ export const getBonusCardGroups = (products: Product[], artist: string, campaign
     setSize: legacy.bonusCardSetSize || legacy.bonusCardMembers?.length || 0,
     reserveSets: legacy.bonusCardReserveSets || 0,
     members: legacy.bonusCardMembers || [],
+    cards: (legacy.bonusCardMembers || []).map(member => ({ member })),
+    displayOrder: -1,
+    preferenceRequired: true,
+    allowAllMembers: true,
+    allowSealed: true,
+    description: legacy.pobDetail || '',
+    imageUrl: undefined,
     inventory: legacy.bonusCardInventory,
     allocation: legacy.bonusCardAllocation,
   };
   if (!groupsById.has(legacyGroup.id)) groupsById.set(legacyGroup.id, legacyGroup);
-  return Array.from(groupsById.values());
+  return Array.from(groupsById.values()).sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.name.localeCompare(b.name));
 };
 
 const splitOrder = (value: string) => value.split(/\s*(?:>|＞|、|,)\s*/).map(member => member.trim()).filter(Boolean);

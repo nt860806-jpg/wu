@@ -21,34 +21,36 @@ type SavedBonusBuyer = NonNullable<NonNullable<Product['bonusCardAllocation']>['
 const eligibleSpend = (item: OrderItem, currency: NonNullable<Product['bonusCardThresholdCurrency']>) =>
   (currency === 'KRW' ? item.krwPrice : currency === 'JPY' ? item.jpyPrice : item.price) || 0;
 
-const BonusGroupAllocation: React.FC<{ product: Product; group: BonusCardGroup; legacy: boolean; orders: Order[]; artist: string; campaign: string; isAdmin: boolean; onUpdateProduct: (product: Product) => Promise<boolean> }> = ({ product, group, legacy, orders, artist, campaign, isAdmin, onUpdateProduct }) => {
+const BonusGroupAllocation: React.FC<{ product: Product; group: BonusCardGroup; legacy: boolean; orders: Order[]; artist: string; campaign: string; isAdmin: boolean; onUpdateProduct: (product: Product) => Promise<boolean>; onUpdateOrderDetails: (orderId: string, updates: Partial<Order>) => Promise<boolean> | boolean }> = ({ product, group, legacy, orders, artist, campaign, isAdmin, onUpdateProduct, onUpdateOrderDetails }) => {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [working, setWorking] = useState(false);
   const identity = (order: Order) => order.email?.trim().toLocaleLowerCase() || order.phone.replace(/\D/g, '') || order.id;
   const buyers = useMemo(() => {
-    const grouped = new Map<string, AllocationBuyer & { email: string; nickname: string; amount: number; qualifyingQuantity: number; entitledQuota: number; sealedQuantity: number }>();
-    orders.filter(order => order.orderStatus !== 'cancelled').forEach(order => {
-      const items = order.items.filter(item => item.artist === artist && item.campaign === campaign && group.eligibleProductIds.includes(item.productId));
-      if (!items.length || order.paymentStatus !== 'paid') return;
-      const key = identity(order);
-      const choice = order.bonusCardGroupChoices?.[group.id] || (legacy ? { entitledQuantity: order.bonusCardEntitledQuantity || 0, mode: getBonusCardChoice(order).mode, memberOrder: getBonusCardChoice(order).memberOrder, notes: getBonusCardChoice(order).notes } : undefined);
-      const buyer = grouped.get(key) || { key, email: order.email || '', nickname: order.socialNickname || order.customerName, createdAt: order.createdAt, quota: 0, amount: 0, qualifyingQuantity: 0, entitledQuota: 0, sealedQuantity: 0, preferences: choice?.memberOrder || [], mode: choice?.mode || 'preference' };
-      const amount = group.triggerMode === 'quantity'
+    const paidOrders = orders.filter(order => order.orderStatus !== 'cancelled' && order.paymentStatus === 'paid')
+      .map(order => ({ order, items: order.items.filter(item => item.artist === artist && item.campaign === campaign && group.eligibleProductIds.includes(item.productId)) }))
+      .filter(entry => entry.items.length > 0)
+      .sort((a, b) => a.order.createdAt.localeCompare(b.order.createdAt) || a.order.id.localeCompare(b.order.id));
+    const cumulative = new Map<string, number>();
+    const rows: Array<AllocationBuyer & { email: string; nickname: string; entitledQuota: number; sealedQuantity: number; orderId: string }> = [];
+    paidOrders.forEach(({ order, items }) => {
+      const identityKey = identity(order);
+      const before = cumulative.get(identityKey) || 0;
+      const qualifying = group.triggerMode === 'quantity'
         ? items.reduce((sum, item) => sum + item.quantity, 0)
         : items.reduce((sum, item) => sum + eligibleSpend(item, group.thresholdCurrency || 'TWD') * item.quantity, 0);
-      if (group.triggerMode === 'quantity') buyer.qualifyingQuantity = (buyer.qualifyingQuantity || 0) + amount;
-      else buyer.amount = (buyer.amount || 0) + amount;
-      if (order.createdAt < buyer.createdAt) buyer.createdAt = order.createdAt;
-      if (choice) { buyer.preferences = choice.memberOrder || []; buyer.mode = choice.mode; }
-      grouped.set(key, buyer);
+      const after = before + qualifying;
+      const quotaAt = (value: number) => group.triggerMode === 'quantity'
+        ? Math.floor(value / Math.max(1, group.quantityStep || 1)) * Math.max(1, group.quantityAward || 1)
+        : Math.floor(value / Math.max(1, group.threshold || 0));
+      const earned = Math.max(0, quotaAt(after) - quotaAt(before));
+      cumulative.set(identityKey, after);
+      const legacyChoice = getBonusCardChoice(order);
+      const choice = order.bonusCardGroupChoices?.[group.id] || (legacy ? { entitledQuantity: earned, mode: legacyChoice.mode, memberOrder: legacyChoice.memberOrder } : undefined);
+      const mode = choice?.mode || 'preference';
+      const sealedQuantity = mode === 'sealed' ? earned : 0;
+      rows.push({ key: order.id, orderId: order.id, email: order.email || '', nickname: order.socialNickname || order.customerName, createdAt: order.createdAt, quota: Math.max(0, earned - sealedQuantity), entitledQuota: earned, sealedQuantity, preferences: mode === 'all_members' ? [] : choice?.memberOrder || [], mode });
     });
-    return Array.from(grouped.values()).map(buyer => {
-      const earned = group.triggerMode === 'quantity'
-        ? Math.floor((buyer.qualifyingQuantity || 0) / Math.max(1, group.quantityStep || 1)) * Math.max(1, group.quantityAward || 1)
-        : Math.floor((buyer.amount || 0) / Math.max(1, group.threshold || 0));
-      const sealedQuantity = buyer.mode === 'sealed' ? earned : 0;
-      return { ...buyer, entitledQuota: earned, sealedQuantity, quota: Math.max(0, earned - sealedQuantity) };
-    }).filter(buyer => buyer.entitledQuota > 0).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return rows.filter(buyer => buyer.entitledQuota > 0);
   }, [orders, artist, campaign, group, legacy]);
   const inventoryValue = (member: string) => draft[member] ?? String(group.inventory?.[member] ?? '');
   const allocate = async () => {
@@ -60,12 +62,20 @@ const BonusGroupAllocation: React.FC<{ product: Product; group: BonusCardGroup; 
     if (stockTotal < quotaTotal) { window.alert(`「${group.name}」扣除預留套數後庫存不足，尚未執行分配。`); return; }
     setWorking(true);
     const result = allocateByPreference(group.members, available, buyers, { setSize: group.setSize || group.members.length, prioritizeCompleteSet: true });
-    const savedAllocation = { createdAt: new Date().toISOString(), buyers: Object.fromEntries(buyers.map(buyer => [buyer.key, { email: buyer.email, nickname: buyer.nickname, quota: buyer.quota, entitledQuota: buyer.entitledQuota, mode: buyer.mode, memberOrder: buyer.preferences, sealedQuantity: buyer.sealedQuantity, received: result.assigned[buyer.key] || [] }])), remaining: result.remaining, shortfall: Object.values(result.shortfall).some(value => value > 0) ? '庫存有配發缺額，請檢查此特典組的成員庫存。' : undefined };
+    const createdAt = new Date().toISOString();
+    const savedAllocation = { createdAt, buyers: Object.fromEntries(buyers.map(buyer => [buyer.key, { email: buyer.email, nickname: buyer.nickname, orderId: buyer.orderId, quota: buyer.quota, entitledQuota: buyer.entitledQuota, mode: buyer.mode, memberOrder: buyer.preferences, sealedQuantity: buyer.sealedQuantity, received: result.assigned[buyer.key] || [] }])), remaining: result.remaining, shortfall: Object.values(result.shortfall).some(value => value > 0) ? '庫存有配發缺額，請檢查此特典組的成員庫存。' : undefined };
     const groups = product.bonusCardGroups?.length ? product.bonusCardGroups : getBonusCardGroups([product], artist, campaign);
     const updatedGroups = groups.map(item => item.id === group.id ? { ...item, updatedAt: savedAllocation.createdAt, inventory, allocation: savedAllocation } : item);
     const saved = await onUpdateProduct({ ...product, bonusCardGroups: updatedGroups, ...(legacy ? { bonusCardInventory: inventory, bonusCardAllocation: savedAllocation } : {}) });
+    const orderResults = await Promise.all(buyers.map(buyer => {
+      const order = orders.find(item => item.id === buyer.orderId);
+      if (!order) return Promise.resolve(false);
+      const current = order.bonusCardGroupChoices?.[group.id] || { groupName: group.name, artist, campaign, entitledQuantity: buyer.entitledQuota, mode: buyer.mode || 'preference', memberOrder: buyer.preferences, notes: '' };
+      const receivedMembers = result.assigned[buyer.key] || [];
+      return onUpdateOrderDetails(order.id, { bonusCardGroupChoices: { ...(order.bonusCardGroupChoices || {}), [group.id]: { ...current, groupName: group.name, artist, campaign, entitledQuantity: buyer.entitledQuota, receivedMembers, unassignedQuantity: Math.max(0, buyer.quota - receivedMembers.length), allocationAt: createdAt } } });
+    }));
     setWorking(false);
-    if (!saved) window.alert(`「${group.name}」分配儲存失敗，請重新整理後再試。`);
+    if (!saved || orderResults.some(result => !result)) window.alert(`「${group.name}」分配${saved ? '已儲存，但部分訂單配卡紀錄未更新' : '設定儲存失敗'}，請重新整理後檢查。`);
   };
   const toggleLock = async () => {
     const lock = !group.allocation?.lockedAt;
@@ -87,7 +97,7 @@ const BonusGroupAllocation: React.FC<{ product: Product; group: BonusCardGroup; 
   return <section className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50/60 p-3">
     <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="text-xs font-bold text-amber-950">官方特典／滿額贈卡分配・{group.name}</h4><p className="mt-1 text-[10px] text-slate-600">{group.triggerMode === 'quantity' ? `本組商品每滿 ${group.quantityStep || 1} 件送 ${group.quantityAward || 1} 張` : `本組商品每滿 ${group.thresholdCurrency === 'KRW' ? '₩' : group.thresholdCurrency === 'JPY' ? '¥' : 'NT$'} ${(group.threshold || 0).toLocaleString()}`}・應得 {buyers.reduce((sum, buyer) => sum + buyer.entitledQuota, 0)} 張・預留 {group.reserveSets} 套</p></div><div className="flex gap-1.5"><button type="button" disabled={!isAdmin || working || !allocation} onClick={() => void toggleLock()} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-900 disabled:opacity-50">{allocation?.lockedAt ? '解除鎖定' : '鎖定分配'}</button><button type="button" disabled={!isAdmin || working || Boolean(allocation?.lockedAt)} onClick={() => void allocate()} className="rounded-lg bg-violet-700 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-50">{working ? '分配中…' : allocation?.lockedAt ? '已鎖定' : '執行／重算分配'}</button></div></div>
     <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">{group.members.map(member => <label key={member} className="text-[10px] font-semibold text-slate-600">{member}<input type="number" min={0} step={1} disabled={!isAdmin || Boolean(allocation?.lockedAt)} value={inventoryValue(member)} onChange={event => setDraft(current => ({ ...current, [member]: event.target.value }))} placeholder="到貨數" className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs" /></label>)}</div>
-    {allocation && <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">{(Object.entries(allocation.buyers) as [string, SavedBonusBuyer][]).map(([email, buyer]) => <div key={email} className="rounded-lg bg-white p-2 text-[10px] text-slate-700"><strong>{buyer.nickname || email}</strong>・應得 {buyer.entitledQuota ?? buyer.quota}／需分配 {Math.max(0, (buyer.entitledQuota ?? buyer.quota) - (buyer.sealedQuantity || 0))}／不代拆 {buyer.sealedQuantity || 0}<div className="mt-0.5 break-words text-amber-800">{buyer.received.join(' ＞ ') || (buyer.sealedQuantity ? '保留原封，不拆配' : '尚未配發')}</div></div>)}</div>}
+    {allocation && <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">{(Object.entries(allocation.buyers) as [string, SavedBonusBuyer][]).map(([key, buyer]) => <div key={key} className="rounded-lg bg-white p-2 text-[10px] text-slate-700"><strong>{buyer.nickname || buyer.email}</strong>{buyer.orderId ? `・訂單 ${buyer.orderId}` : ''}・應得 {buyer.entitledQuota ?? buyer.quota}／需分配 {Math.max(0, (buyer.entitledQuota ?? buyer.quota) - (buyer.sealedQuantity || 0))}／不代拆 {buyer.sealedQuantity || 0}<div className="mt-0.5 break-words text-amber-800">{buyer.received.join(' ＞ ') || (buyer.sealedQuantity ? '保留原封，不拆配' : '尚未配發')}</div></div>)}</div>}
     {allocation && <div className="flex flex-wrap gap-2 text-[10px] font-semibold text-slate-600">{Object.entries(allocation.remaining).map(([member, count]) => <span key={member} className="rounded bg-white px-2 py-1">{member} 剩 {count}</span>)}</div>}
   </section>;
 };
@@ -153,10 +163,11 @@ export const SmartAllocationPanel: React.FC<SmartAllocationPanelProps> = ({ prod
           row.details.push(`${item.title}${variant} × ${item.quantity}`);
         }
       });
+      (Object.values(order.bonusCardGroupChoices || {}) as NonNullable<Order['bonusCardGroupChoices']>[string][]).forEach(choice => row.bonusCards.push(...(choice.receivedMembers || [])));
       grouped.set(key, row);
     });
     const bonusAllocation = bonusProduct?.bonusCardAllocation?.buyers || {};
-    grouped.forEach(row => { row.bonusCards = bonusAllocation[row.key]?.received || []; });
+    grouped.forEach(row => { if (!row.bonusCards.length) row.bonusCards = bonusAllocation[row.key]?.received || []; });
     return Array.from(grouped.values()).sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'));
   }, [allocationOrders, artist, campaign, randomProducts, bonusProduct]);
   const getInventoryValue = (product: Product, member: string) => inventoryDrafts[product.id]?.[member] ?? String(product.bonusCardInventory?.[member] ?? product.randomMemberInventory?.[member] ?? '');
@@ -291,7 +302,7 @@ export const SmartAllocationPanel: React.FC<SmartAllocationPanelProps> = ({ prod
   if (bonusGroups.length === 0 && randomProducts.length === 0) return null;
   return <section className="space-y-4 rounded-2xl border border-violet-200 bg-white p-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="flex items-center gap-2 text-sm font-bold text-slate-900"><Sparkles className="h-4 w-4 text-violet-600" />特典滿額卡＆隨機商品智慧分配</h3><p className="mt-1 text-[11px] text-slate-500">滿額卡資格依已付款訂單累計；隨機商品依未取消訂單分配。資料保存在商品及訂單 JSON 資料中。</p></div><button type="button" onClick={exportCsv} className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-800"><Download className="h-3.5 w-3.5" />匯出 CSV</button></div>
-    {bonusGroupProduct && bonusGroups.map(group => <BonusGroupAllocation key={group.id} product={bonusGroupProduct} group={group} legacy={group.id.startsWith('legacy-')} orders={orders} artist={artist} campaign={campaign} isAdmin={isAdmin} onUpdateProduct={onUpdateProduct} />)}
+    {bonusGroupProduct && bonusGroups.map(group => <BonusGroupAllocation key={group.id} product={bonusGroupProduct} group={group} legacy={group.id.startsWith('legacy-')} orders={orders} artist={artist} campaign={campaign} isAdmin={isAdmin} onUpdateProduct={onUpdateProduct} onUpdateOrderDetails={onUpdateOrderDetails} />)}
     {packingRows.length > 0 && <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3"><h4 className="text-xs font-bold text-slate-900">買家打包出貨總表</h4><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{packingRows.map(row => <div key={row.key} className="rounded-lg border border-slate-200 bg-white p-2 text-[10px] text-slate-700"><strong className="text-slate-900">{row.name}</strong><ul className="mt-1 space-y-0.5">{row.details.map((detail, index) => <li key={`${row.key}-${index}`} className="break-words">・{detail}</li>)}</ul>{row.sealed > 0 && <p className="mt-1 font-semibold text-slate-600">不代拆保留：{row.sealed} 件</p>}{row.bonusCards.length > 0 && <p className="mt-1 break-words font-semibold text-amber-800">滿額贈卡：{row.bonusCards.join('、')}</p>}</div>)}</div></div>}
     {randomProducts.map(product => {
       const members = product.memberOptions || [];
