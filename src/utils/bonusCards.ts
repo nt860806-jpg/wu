@@ -1,4 +1,4 @@
-import { BonusCardGroup, Order, Product } from '../types';
+import { Order } from '../types';
 
 export type BonusCardMode = 'preference' | 'all_members' | 'sealed';
 
@@ -7,32 +7,6 @@ export interface BonusCardChoice {
   memberOrder: string[];
   notes: string;
 }
-
-/** Return independent stored series, or translate the legacy campaign rule into one stable group. */
-export const getBonusCardGroups = (products: Product[], artist: string, campaign: string): BonusCardGroup[] => {
-  const scoped = products.filter(product => product.artist === artist && product.campaign === campaign && !product.archived);
-  const stored = scoped.flatMap(product => product.bonusCardGroups || []);
-  if (stored.length) return Array.from(new Map(stored.map(group => [group.id, group])).values());
-  const legacy = scoped.find(product => (product.bonusCardTriggerMode ? product.bonusCardTriggerMode !== 'none' : (product.bonusCardThreshold || 0) > 0) && product.bonusCardMembers?.length);
-  if (!legacy) return [];
-  return [{
-    id: `legacy-${artist}-${campaign}`,
-    name: '原有特典組',
-    triggerMode: legacy.bonusCardTriggerMode === 'quantity' ? 'quantity' : 'spend',
-    threshold: legacy.bonusCardThreshold,
-    thresholdCurrency: legacy.bonusCardThresholdCurrency || 'TWD',
-    quantityStep: legacy.bonusCardQuantityStep || 1,
-    quantityAward: legacy.bonusCardQuantityAward || 1,
-    eligibleProductIds: legacy.bonusCardTriggerMode === 'quantity'
-      ? legacy.bonusCardRewardProductIds || []
-      : scoped.filter(product => product.bonusCardEligible !== false).map(product => product.id),
-    setSize: legacy.bonusCardSetSize || legacy.bonusCardMembers?.length || 0,
-    reserveSets: legacy.bonusCardReserveSets || 0,
-    members: legacy.bonusCardMembers || [],
-    inventory: legacy.bonusCardInventory,
-    allocation: legacy.bonusCardAllocation,
-  }];
-};
 
 const splitOrder = (value: string) => value.split(/\s*(?:>|＞|、|,)\s*/).map(member => member.trim()).filter(Boolean);
 
@@ -54,7 +28,7 @@ export const getBonusCardChoice = (order: Pick<Order, 'bonusCardMode' | 'bonusCa
 };
 
 export const formatBonusCardChoice = (choice: BonusCardChoice) => {
-  const label = choice.mode === 'all_members' ? '全成員（全本命）' : choice.mode === 'sealed' ? '不代拆（原封寄出）' : '排志願序';
+  const label = choice.mode === 'all_members' ? '全成員（全本命）' : choice.mode === 'sealed' ? '不代拆（原封寄出）' : '排志願序（一般分配）';
   const order = choice.memberOrder.length ? `｜志願：${choice.memberOrder.join(' ＞ ')}` : '';
   const notes = choice.notes.trim() ? `｜備註：${choice.notes.trim()}` : '';
   return `${label}${order}${notes}`;

@@ -184,7 +184,6 @@ export function groupOrderItemsByCampaign(items: OrderItem[], fallbackCampaign =
 export function cleanPobDisplay(pob?: string): string {
   if (!pob) return '';
   let cleaned = pob
-    .replace(/排志願序（一般分配）/g, '排志願序')
     .replace(/自訂特典排卡順位\s*\(請在下方備註詳細說明\)/g, '')
     .replace(/^★\s*自訂排卡志願\s*/, '')
     .replace(/^自訂\s*[:：]?\s*/, '')

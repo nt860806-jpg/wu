@@ -60,21 +60,6 @@ interface AdditionalProductDraft {
   galleryImages: string[];
 }
 
-interface AdditionalBonusGroupDraft {
-  id: string;
-  name: string;
-  triggerMode: 'spend' | 'quantity';
-  threshold: number;
-  thresholdCurrency: NonNullable<Product['bonusCardThresholdCurrency']>;
-  quantityStep: number;
-  quantityAward: number;
-  eligibleProductIds: string[];
-  setSize: number;
-  reserveSets: number;
-  membersText: string;
-  allocation?: Product['bonusCardAllocation'];
-}
-
 export const AddProductPage: React.FC<AddProductPageProps> = ({
   onAddProduct,
   editingProduct,
@@ -125,22 +110,15 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   const [isRandomItem, setIsRandomItem] = useState(Boolean(editingProduct?.is_random_item ?? savedDraft?.is_random_item));
   const [randomSetSize, setRandomSetSize] = useState<number>(editingProduct?.set_size ?? savedDraft?.set_size ?? 9);
   const [primaryBonusEligible, setPrimaryBonusEligible] = useState(editingProduct?.bonusCardEligible !== false);
-  const [bonusCardTriggerMode, setBonusCardTriggerMode] = useState<NonNullable<Product['bonusCardTriggerMode']>>(editingProduct?.bonusCardGroups?.[0]?.triggerMode ?? editingProduct?.bonusCardTriggerMode ?? (editingProduct?.bonusCardThreshold ? 'spend' : savedDraft?.bonusCardTriggerMode ?? (savedDraft?.bonusCardThreshold ? 'spend' : 'none')));
-  const [bonusCardThreshold, setBonusCardThreshold] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.threshold ?? editingProduct?.bonusCardThreshold ?? savedDraft?.bonusCardThreshold ?? 0);
-  const [bonusCardThresholdCurrency, setBonusCardThresholdCurrency] = useState<Product['bonusCardThresholdCurrency']>(editingProduct?.bonusCardGroups?.[0]?.thresholdCurrency ?? editingProduct?.bonusCardThresholdCurrency ?? savedDraft?.bonusCardThresholdCurrency ?? 'TWD');
-  const [bonusCardQuantityStep, setBonusCardQuantityStep] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.quantityStep ?? editingProduct?.bonusCardQuantityStep ?? savedDraft?.bonusCardQuantityStep ?? 1);
-  const [bonusCardQuantityAward, setBonusCardQuantityAward] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.quantityAward ?? editingProduct?.bonusCardQuantityAward ?? savedDraft?.bonusCardQuantityAward ?? 1);
-  const [bonusCardRewardProductIds, setBonusCardRewardProductIds] = useState<string[]>(editingProduct?.bonusCardGroups?.[0]?.eligibleProductIds ?? editingProduct?.bonusCardRewardProductIds ?? (editingProducts?.length ? editingProducts.filter(product => product.bonusCardEligible !== false).map(product => product.id) : draftStrings(savedDraft?.bonusCardRewardProductIds).length ? draftStrings(savedDraft?.bonusCardRewardProductIds) : [editingProduct?.id || primaryProductId]));
-  const [bonusCardSetSize, setBonusCardSetSize] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.setSize ?? editingProduct?.bonusCardSetSize ?? savedDraft?.bonusCardSetSize ?? 9);
-  const [bonusCardReserveSets, setBonusCardReserveSets] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.reserveSets ?? editingProduct?.bonusCardReserveSets ?? savedDraft?.bonusCardReserveSets ?? 0);
-  const [bonusCardMembersText, setBonusCardMembersText] = useState<string>((editingProduct?.bonusCardGroups?.[0]?.members || editingProduct?.bonusCardMembers || draftStrings(savedDraft?.bonusCardMembers)).join(', '));
-  const [bonusCardGroupName, setBonusCardGroupName] = useState(editingProduct?.bonusCardGroups?.[0]?.name || '原有特典組');
-  const [additionalBonusGroups, setAdditionalBonusGroups] = useState<AdditionalBonusGroupDraft[]>(() => (editingProduct?.bonusCardGroups || []).slice(1).map(group => ({
-    id: group.id, name: group.name, triggerMode: group.triggerMode, threshold: group.threshold || 0,
-    thresholdCurrency: group.thresholdCurrency || 'TWD', quantityStep: group.quantityStep || 1,
-    quantityAward: group.quantityAward || 1, eligibleProductIds: group.eligibleProductIds || [],
-    setSize: group.setSize, reserveSets: group.reserveSets || 0, membersText: group.members.join(', '), allocation: group.allocation as Product['bonusCardAllocation'],
-  })));
+  const [bonusCardTriggerMode, setBonusCardTriggerMode] = useState<NonNullable<Product['bonusCardTriggerMode']>>(editingProduct?.bonusCardTriggerMode ?? (editingProduct?.bonusCardThreshold ? 'spend' : savedDraft?.bonusCardTriggerMode ?? (savedDraft?.bonusCardThreshold ? 'spend' : 'none')));
+  const [bonusCardThreshold, setBonusCardThreshold] = useState<number>(editingProduct?.bonusCardThreshold ?? savedDraft?.bonusCardThreshold ?? 0);
+  const [bonusCardThresholdCurrency, setBonusCardThresholdCurrency] = useState<Product['bonusCardThresholdCurrency']>(editingProduct?.bonusCardThresholdCurrency ?? savedDraft?.bonusCardThresholdCurrency ?? 'TWD');
+  const [bonusCardQuantityStep, setBonusCardQuantityStep] = useState<number>(editingProduct?.bonusCardQuantityStep ?? savedDraft?.bonusCardQuantityStep ?? 1);
+  const [bonusCardQuantityAward, setBonusCardQuantityAward] = useState<number>(editingProduct?.bonusCardQuantityAward ?? savedDraft?.bonusCardQuantityAward ?? 1);
+  const [bonusCardRewardProductIds, setBonusCardRewardProductIds] = useState<string[]>(editingProduct?.bonusCardRewardProductIds ?? draftStrings(savedDraft?.bonusCardRewardProductIds));
+  const [bonusCardSetSize, setBonusCardSetSize] = useState<number>(editingProduct?.bonusCardSetSize ?? savedDraft?.bonusCardSetSize ?? 9);
+  const [bonusCardReserveSets, setBonusCardReserveSets] = useState<number>(editingProduct?.bonusCardReserveSets ?? savedDraft?.bonusCardReserveSets ?? 0);
+  const [bonusCardMembersText, setBonusCardMembersText] = useState<string>((editingProduct?.bonusCardMembers || draftStrings(savedDraft?.bonusCardMembers)).join(', '));
   const [targetUnits, setTargetUnits] = useState<number>(editingProduct?.targetUnits ?? savedDraft?.targetUnits ?? 0);
   const [unpublishAt, setUnpublishAt] = useState(editingProduct?.unpublishAt || '');
 
@@ -310,8 +288,6 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       bonusCardSetSize,
       bonusCardReserveSets,
       bonusCardMembers: bonusCardMembersText,
-      bonusCardGroupName,
-      additionalBonusGroups,
       targetUnits,
       unpublishAt,
       galleryImages,
@@ -354,8 +330,6 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     bonusCardSetSize,
     bonusCardReserveSets,
     bonusCardMembersText,
-    bonusCardGroupName,
-    additionalBonusGroups,
     targetUnits,
     unpublishAt,
     galleryImages,
@@ -618,17 +592,6 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       setSubmitError('請選擇至少一項指定商品，並設定每滿幾件贈送幾張（皆需為正整數）。');
       return;
     }
-    for (const group of additionalBonusGroups) {
-      const members = parseMemberOptions(group.membersText);
-      if (!group.name.trim() || !group.eligibleProductIds.some(id => productDrafts.some(item => item.id === id)) || members.length !== group.setSize || new Set(members).size !== members.length) {
-        setSubmitError(`請完成「${group.name || '其他特典組'}」的名稱、指定商品，以及與整套張數相符的不重複成員名單。`);
-        return;
-      }
-      if (group.triggerMode === 'spend' ? (!Number.isInteger(group.threshold) || group.threshold < 1) : (!Number.isInteger(group.quantityStep) || group.quantityStep < 1 || !Number.isInteger(group.quantityAward) || group.quantityAward < 1)) {
-        setSubmitError(`請確認「${group.name}」的觸發門檻與贈送數量皆為正整數。`);
-        return;
-      }
-    }
     if (productDrafts.some(item => item.is_random_item && (!Number.isInteger(item.set_size) || item.set_size < 1 || parseMemberOptions(item.memberOptionsText).length !== item.set_size || new Set(parseMemberOptions(item.memberOptionsText)).size !== item.set_size))) {
       setSubmitError('隨機商品請設定正整數套組數量，並填入相同數量且不重複的志願成員名單。');
       return;
@@ -657,7 +620,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     const primaryImage = galleryImages[0] || '';
 
     const originalBonusMode = editingProduct?.bonusCardTriggerMode || (editingProduct?.bonusCardThreshold ? 'spend' : 'none');
-      const bonusCardSettingsUnchanged = Boolean(editingProduct)
+    const bonusCardSettingsUnchanged = Boolean(editingProduct)
       && originalBonusMode === bonusCardTriggerMode
       && (editingProduct?.bonusCardThreshold || undefined) === (bonusCardTriggerMode === 'spend' ? bonusCardThreshold : undefined)
       && (editingProduct?.bonusCardThresholdCurrency || undefined) === (bonusCardTriggerMode === 'spend' ? bonusCardThresholdCurrency : undefined)
@@ -667,27 +630,6 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       && (editingProduct?.bonusCardSetSize || undefined) === (bonusCardTriggerMode !== 'none' ? bonusCardSetSize : undefined)
       && JSON.stringify(editingProduct?.bonusCardMembers || []) === JSON.stringify(bonusCardTriggerMode !== 'none' ? cardMembers : [])
       && (editingProduct?.bonusCardReserveSets || 0) === (bonusCardTriggerMode !== 'none' ? bonusCardReserveSets : 0);
-    const bonusCardGroups = [
-      ...(bonusCardTriggerMode === 'none' ? [] : [{
-        id: editingProduct?.bonusCardGroups?.[0]?.id || `legacy-${artist}-${campaign.trim() || '10th_Anniversary'}`,
-        name: bonusCardGroupName.trim() || '原有特典組',
-        triggerMode: bonusCardTriggerMode as 'spend' | 'quantity',
-        threshold: bonusCardTriggerMode === 'spend' ? bonusCardThreshold : undefined,
-        thresholdCurrency: bonusCardTriggerMode === 'spend' ? bonusCardThresholdCurrency || 'TWD' : undefined,
-        quantityStep: bonusCardTriggerMode === 'quantity' ? bonusCardQuantityStep : undefined,
-        quantityAward: bonusCardTriggerMode === 'quantity' ? bonusCardQuantityAward : undefined,
-        eligibleProductIds: bonusCardRewardProductIds.filter(id => productDrafts.some(item => item.id === id)),
-        setSize: bonusCardSetSize, reserveSets: bonusCardReserveSets, members: cardMembers,
-        inventory: bonusCardSettingsUnchanged ? editingProduct?.bonusCardInventory : undefined,
-        allocation: bonusCardSettingsUnchanged ? editingProduct?.bonusCardAllocation : undefined,
-      }]),
-      ...additionalBonusGroups.map(group => {
-        const members = parseMemberOptions(group.membersText);
-        const old = editingProduct?.bonusCardGroups?.find(value => value.id === group.id);
-        const unchanged = Boolean(old) && old?.name === group.name && old.triggerMode === group.triggerMode && old.threshold === (group.triggerMode === 'spend' ? group.threshold : undefined) && old.thresholdCurrency === (group.triggerMode === 'spend' ? group.thresholdCurrency : undefined) && old.quantityStep === (group.triggerMode === 'quantity' ? group.quantityStep : undefined) && old.quantityAward === (group.triggerMode === 'quantity' ? group.quantityAward : undefined) && JSON.stringify(old.eligibleProductIds) === JSON.stringify(group.eligibleProductIds) && old.setSize === group.setSize && old.reserveSets === group.reserveSets && JSON.stringify(old.members) === JSON.stringify(members);
-        return { id: group.id, name: group.name.trim() || '特典組', triggerMode: group.triggerMode, threshold: group.triggerMode === 'spend' ? group.threshold : undefined, thresholdCurrency: group.triggerMode === 'spend' ? group.thresholdCurrency : undefined, quantityStep: group.triggerMode === 'quantity' ? group.quantityStep : undefined, quantityAward: group.triggerMode === 'quantity' ? group.quantityAward : undefined, eligibleProductIds: group.eligibleProductIds.filter(id => productDrafts.some(item => item.id === id)), setSize: group.setSize, reserveSets: group.reserveSets, members, inventory: unchanged ? old?.inventory : undefined, allocation: unchanged ? old?.allocation : undefined };
-      }),
-    ];
     const commonProductFields: Omit<Product, 'id' | 'title' | 'price' | 'originalPrice' | 'krwPrice' | 'jpyPrice' | 'targetUnits' | 'memberOptions'> = {
       ...(editingProduct || {} as Product),
       artist,
@@ -710,7 +652,6 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
       isOfficialLicense: true,
       paymentMethod,
       bonusCardTriggerMode,
-      bonusCardGroups,
       bonusCardAllocation: bonusCardSettingsUnchanged ? editingProduct?.bonusCardAllocation : undefined,
       bonusCardRewardProductIds: bonusCardTriggerMode === 'quantity' ? bonusCardRewardProductIds.filter(id => productDrafts.some(item => item.id === id)) : undefined,
       bonusCardQuantityStep: bonusCardTriggerMode === 'quantity' ? bonusCardQuantityStep : undefined,
@@ -1070,15 +1011,13 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
               </label>
 
               <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 space-y-3">
-                <div><h4 className="text-sm font-bold text-amber-950">官方特典／滿額贈卡設定</h4><p className="mt-1 text-[11px] text-amber-900/70">同團務可建立多組特典；每組只計算自己的指定商品，卡片庫存與志願分開管理。</p></div>
-                {bonusCardTriggerMode !== 'none' && <label className="block text-[11px] font-semibold text-slate-700">第一組特典名稱／通路<input value={bonusCardGroupName} onChange={event => setBonusCardGroupName(event.target.value)} placeholder="例如 FANS 通路" className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label>}
+                <div><h4 className="text-sm font-bold text-amber-950">官方特典／滿額贈卡設定</h4><p className="mt-1 text-[11px] text-amber-900/70">此規則只套用於目前 Artist + Campaign；庫存與分配結果可於訂單管理輸入及執行。</p></div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {([['none', '不啟用'], ['spend', '依消費金額累計（滿額贈）'], ['quantity', '依指定商品數量累計']] as const).map(([mode, label]) => <button key={mode} type="button" onClick={() => setBonusCardTriggerMode(mode)} className={`rounded-xl border px-3 py-2 text-xs font-bold ${bonusCardTriggerMode === mode ? 'border-rose-400 bg-white text-rose-700 ring-1 ring-rose-200' : 'border-amber-200 bg-white/70 text-slate-600'}`}>{label}</button>)}
                 </div>
                 {bonusCardTriggerMode === 'spend' && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="text-[11px] font-semibold text-slate-700"><label htmlFor="bonus-card-currency">滿額門檻幣別</label><select id="bonus-card-currency" value={bonusCardThresholdCurrency} onChange={event => setBonusCardThresholdCurrency(event.target.value as Product['bonusCardThresholdCurrency'])} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"><option value="TWD">新台幣（NT$）</option><option value="KRW">韓幣（₩）</option><option value="JPY">日幣（¥）</option></select></div>
                   <label className="text-[11px] font-semibold text-slate-700">每滿金額<input type="number" min={1} step={1} value={bonusCardThreshold || ''} onChange={event => setBonusCardThreshold(Number(event.target.value) || 0)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label>
-                  <div className="sm:col-span-2"><p className="mb-1 text-[11px] font-semibold text-slate-700">本組可計入滿額的商品</p><div className="grid gap-2 sm:grid-cols-2">{[{ id: primaryProductId, title }, ...additionalProducts].map(item => <label key={item.id} className="flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={bonusCardRewardProductIds.includes(item.id)} onChange={event => setBonusCardRewardProductIds(current => event.target.checked ? [...new Set([...current, item.id])] : current.filter(id => id !== item.id))} className="rounded border-amber-400 text-rose-600" /><span>{item.title.trim() || '未命名商品'}</span></label>)}</div></div>
                 </div>}
                 {bonusCardTriggerMode === 'quantity' && <div className="space-y-2">
                   <p className="text-[11px] font-semibold text-slate-700">指定可享特典的商品（可多選）</p>
@@ -1089,19 +1028,6 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-[11px] font-semibold text-slate-700">完整一套張數<input type="number" min={1} step={1} value={bonusCardSetSize} onChange={event => setBonusCardSetSize(Number(event.target.value) || 1)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label><label className="text-[11px] font-semibold text-slate-700">預留販售套數<input type="number" min={0} step={1} value={bonusCardReserveSets} onChange={event => setBonusCardReserveSets(Number(event.target.value) || 0)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label></div>
                   <label className="block text-[11px] font-semibold text-slate-700">特典卡成員名單<input type="text" value={bonusCardMembersText} onChange={event => setBonusCardMembersText(event.target.value)} placeholder="娜璉、定延、桃、紗、效、南、多、彩、瑜" className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /><span className="mt-1 block text-[10px] text-slate-500">以逗號或頓號分隔，必須與一套張數相同且不能重複。</span></label>
                 </>}
-                <div className="space-y-2 border-t border-amber-200 pt-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-bold text-amber-950">其他通路／特典組</p><button type="button" onClick={() => setAdditionalBonusGroups(groups => [...groups, { id: `bonus-group-${Date.now()}`, name: '', triggerMode: 'spend', threshold: 0, thresholdCurrency: 'KRW', quantityStep: 1, quantityAward: 1, eligibleProductIds: [], setSize: 5, reserveSets: 0, membersText: '' }])} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-900">＋新增特典組</button></div>
-                  {additionalBonusGroups.map((group, index) => {
-                    const updateGroup = (updates: Partial<AdditionalBonusGroupDraft>) => setAdditionalBonusGroups(groups => groups.map(item => item.id === group.id ? { ...item, ...updates } : item));
-                    return <div key={group.id} className="space-y-2 rounded-xl border border-amber-200 bg-white p-3">
-                      <div className="flex items-center gap-2"><input value={group.name} onChange={event => updateGroup({ name: event.target.value })} placeholder={`第 ${index + 2} 組名稱，例如 MP 通路`} className="min-w-0 flex-1 rounded-lg border border-amber-200 px-2.5 py-2 text-xs font-semibold" /><button type="button" onClick={() => setAdditionalBonusGroups(groups => groups.filter(item => item.id !== group.id))} aria-label="刪除特典組" className="rounded-lg border border-rose-200 px-2 py-2 text-rose-700"><Trash2 className="h-4 w-4" /></button></div>
-                      <div className="grid grid-cols-2 gap-2"><label className="text-[10px] font-semibold text-slate-600">觸發方式<select value={group.triggerMode} onChange={event => updateGroup({ triggerMode: event.target.value as 'spend' | 'quantity' })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2"><option value="spend">依消費金額累計</option><option value="quantity">依指定商品數量</option></select></label><label className="text-[10px] font-semibold text-slate-600">完整一套張數<input type="number" min={1} value={group.setSize} onChange={event => updateGroup({ setSize: Number(event.target.value) || 1 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label></div>
-                      <p className="text-[10px] font-semibold text-slate-600">本組指定商品（只能計入本組）</p><div className="grid gap-1 sm:grid-cols-2">{[{ id: primaryProductId, title }, ...additionalProducts].map(item => <label key={item.id} className="flex items-center gap-2 rounded border border-slate-100 px-2 py-1.5 text-[10px] text-slate-700"><input type="checkbox" checked={group.eligibleProductIds.includes(item.id)} onChange={event => updateGroup({ eligibleProductIds: event.target.checked ? [...new Set([...group.eligibleProductIds, item.id])] : group.eligibleProductIds.filter(id => id !== item.id) })} />{item.title.trim() || '未命名商品'}</label>)}</div>
-                      {group.triggerMode === 'spend' ? <div className="grid grid-cols-2 gap-2"><label className="text-[10px] font-semibold text-slate-600">門檻幣別<select value={group.thresholdCurrency} onChange={event => updateGroup({ thresholdCurrency: event.target.value as AdditionalBonusGroupDraft['thresholdCurrency'] })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2"><option value="TWD">新台幣</option><option value="KRW">韓幣</option><option value="JPY">日幣</option></select></label><label className="text-[10px] font-semibold text-slate-600">每滿金額<input type="number" min={1} value={group.threshold || ''} onChange={event => updateGroup({ threshold: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label></div> : <div className="grid grid-cols-2 gap-2"><label className="text-[10px] font-semibold text-slate-600">每購買幾件<input type="number" min={1} value={group.quantityStep} onChange={event => updateGroup({ quantityStep: Number(event.target.value) || 1 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label><label className="text-[10px] font-semibold text-slate-600">贈送張數<input type="number" min={1} value={group.quantityAward} onChange={event => updateGroup({ quantityAward: Number(event.target.value) || 1 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label></div>}
-                      <div className="grid grid-cols-2 gap-2"><label className="text-[10px] font-semibold text-slate-600">預留販售套數<input type="number" min={0} value={group.reserveSets} onChange={event => updateGroup({ reserveSets: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label><label className="text-[10px] font-semibold text-slate-600">特典卡成員（逗號分隔）<input value={group.membersText} onChange={event => updateGroup({ membersText: event.target.value })} placeholder="成員1, 成員2..." className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label></div>
-                    </div>;
-                  })}
-                </div>
               </section>
 
               {/* Each row is a sellable item under the same campaign. */}

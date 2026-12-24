@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { ActivePage, Product, Order, ShippingBatch, CartItem, UserProfile, OrderStatus, WalletTransaction, BonusCardGroupChoice } from './types';
+import { ActivePage, Product, Order, ShippingBatch, CartItem, UserProfile, OrderStatus, WalletTransaction } from './types';
 import { 
   INITIAL_PRODUCTS, 
   INITIAL_SHIPPING_BATCHES, 
@@ -958,7 +958,7 @@ export default function App() {
     return true;
   };
 
-  const handleUpdateMemberOrderPreferences = async (orderId: string, notes: string, bonusChoice?: BonusCardChoice, randomChoices: Array<{ itemIndex: number; choice: 'open' | 'sealed'; preferenceOrder: string[]; tryFullSet: boolean }> = [], bonusGroupChoices?: Record<string, BonusCardGroupChoice>): Promise<true | string> => {
+  const handleUpdateMemberOrderPreferences = async (orderId: string, notes: string, bonusChoice?: BonusCardChoice, randomChoices: Array<{ itemIndex: number; choice: 'open' | 'sealed'; preferenceOrder: string[]; tryFullSet: boolean }> = []): Promise<true | string> => {
     const currentOrder = orders.find(order => order.id === orderId);
     const pobPreference = bonusChoice ? formatBonusCardChoice(bonusChoice) : currentOrder?.bonusCardPreference || currentOrder?.pobPreference || '';
     const { error } = await supabase.rpc('update_member_order_preferences', {
@@ -969,7 +969,6 @@ export default function App() {
       p_bonus_card_member_order: bonusChoice?.memberOrder || null,
       p_bonus_card_notes: bonusChoice?.notes || null,
       p_random_preferences: randomChoices,
-      p_bonus_card_group_choices: bonusGroupChoices || {},
     });
     if (error) {
       console.error('Member order note update failed', error);
@@ -985,7 +984,6 @@ export default function App() {
         bonusCardMemberOrder: bonusChoice.memberOrder,
         bonusCardNotes: bonusChoice.notes || undefined,
       } : {}),
-      ...(bonusGroupChoices ? { bonusCardGroupChoices: bonusGroupChoices } : {}),
       items: order.items.map((item, itemIndex) => {
         const choice = randomChoices.find(entry => entry.itemIndex === itemIndex);
         return choice ? { ...item, randomOpenChoice: choice.choice, randomPreferenceOrder: choice.preferenceOrder, randomTryFullSet: choice.tryFullSet } : item;

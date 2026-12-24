@@ -81,8 +81,6 @@ export const OrderStatusPage: React.FC<OrderStatusPageProps> = ({
   const searchedOrderGroups = searchedOrder ? groupOrderItemsByCampaign(searchedOrder.items, searchedOrder.campaign) : [];
   const bonusCardChoice = searchedOrder ? getBonusCardChoice(searchedOrder) : null;
   const hasBonusCardInfo = Boolean(searchedOrder && (
-    searchedOrder.bonusCardGroupChoices
-    ||
     searchedOrder.bonusCardEntitledQuantity !== undefined
     || searchedOrder.bonusCardMode
     || searchedOrder.bonusCardPreference
@@ -445,14 +443,12 @@ export const OrderStatusPage: React.FC<OrderStatusPageProps> = ({
               <div className="px-6 sm:px-8 pb-5">
                 <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-1.5 text-xs sm:text-sm">
                   <h4 className="font-bold text-amber-900">官方特典／滿額小卡</h4>
-                  {searchedOrder.bonusCardGroupChoices ? (Object.entries(searchedOrder.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId} className="space-y-0.5"><p className="text-slate-700">特典組：<strong className="text-amber-900">{choice.groupName || '特典組'}</strong>・符合 <strong className="text-amber-900">{choice.entitledQuantity} 張</strong></p><p className="text-slate-700">選擇模式：<strong className="text-amber-900">{choice.mode === 'all_members' ? '全成員（全本命）' : choice.mode === 'sealed' ? '不代拆（可排志願）' : '排志願序'}</strong></p><p className="text-slate-700">滿額卡志願順序：<strong className="text-amber-900">{choice.memberOrder?.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}</strong></p>{choice.notes && <p className="text-slate-700">特典備註：<strong className="text-amber-900">{choice.notes}</strong></p>}</div>) : <>
                   {searchedOrder.bonusCardEntitledQuantity !== undefined && (
                     <p className="text-slate-700">符合滿額張數：<strong className="text-amber-900">{searchedOrder.bonusCardEntitledQuantity} 張</strong></p>
                   )}
                   <p className="text-slate-700">選擇模式：<strong className="text-amber-900">{bonusCardChoice.mode === 'all_members' ? '全成員（全本命）' : bonusCardChoice.mode === 'sealed' ? '不代拆（可排志願）' : '排志願序'}</strong></p>
                   <p className="text-slate-700">滿額卡志願順序：<strong className="text-amber-900">{bonusCardChoice.memberOrder.length ? bonusCardChoice.memberOrder.join(' ＞ ') : '尚未填寫'}</strong></p>
                   {bonusCardChoice.notes && <p className="text-slate-700">特典備註：<strong className="text-amber-900">{bonusCardChoice.notes}</strong></p>}
-                  </>}
                   {searchedOrder.notes && <p className="text-slate-700">訂單備註：<strong className="text-slate-900 whitespace-pre-wrap">{searchedOrder.notes}</strong></p>}
                 </section>
               </div>
