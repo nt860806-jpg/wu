@@ -21,4 +21,4 @@
 - 推送 GitHub `main` 會自動部署 Vercel 正式站；不得把尚未確認的新功能直接推上 `main`。
 - 新功能一律從最新 `main` 開功能分支，在分支上 commit、push，並部署 Vercel Preview 供使用者確認。使用者確認 Preview 後才可合併 `main`；合併前先完成該功能所需的正式 Supabase migration。
 - migration 要同步記錄是否已套用到 Supabase 正式專案，未套用的要明說。未經使用者確認，不得套用 migration 或合併到 `main`。
-- **目前版本例外狀態（2026/12/24）**：GitHub `main` 含尚未完成的多特典組功能；Vercel 正式站目前刻意 rollback 至 2026/12/21 版本。兩邊暫時不一致是預期狀態，不能因此自動部署、回滾或覆寫任一邊。多特典組須在功能分支完成並經使用者確認，再按上述 migration、合併流程處理。
+- **目前版本狀態（2026/12/24）**：未完成的多特典組功能保留在 `feature/multi-bonus-card-groups`；GitHub `main` 已回到 2026/12/21 基準程式碼，Vercel 正式站目前仍指向 2026/12/21 部署，等待本次 `main` 推送自動部署完成。此期間不要另行部署、回滾或覆寫正式站；多特典組須在功能分支完成並經使用者確認，再按上述 migration、合併流程處理。
