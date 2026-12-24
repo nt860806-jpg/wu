@@ -13,3 +13,10 @@
 2. **同名商品隔離規則**：
    若商品名稱在不同主題中重複（例如不同主題皆有『隨機小卡』或『應援手燈』），必須以第二層的 `Campaign` 做為區分依據，**絕對不能把 A 主題的庫存或價格算到 B 主題**。
 3. 訂單與物流出貨批次（`batchCode`）亦與 `Artist` + `Campaign` 連動管理。
+
+## 開工規則
+
+- 開工前先 pull GitHub main 最新版，核對 Vercel 正式站部署版本和 Supabase 後台現況，三邊對齊後回報目前版本日期，再開始改。
+- 不要用舊預覽版或舊 commit 當基準；正式站比 GitHub 新時，先把正式站原始碼取回推上 GitHub，再動手。
+- 改完先 commit＋push 回 GitHub main，再部署 Vercel，不要只部署不推 GitHub。
+- migration 要同步記錄是否已套用到 Supabase 正式專案，未套用的要明說。
