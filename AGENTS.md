@@ -18,5 +18,7 @@
 
 - 開工前先 pull GitHub main 最新版，核對 Vercel 正式站部署版本和 Supabase 後台現況，三邊對齊後回報目前版本日期，再開始改。
 - 不要用舊預覽版或舊 commit 當基準；正式站比 GitHub 新時，先把正式站原始碼取回推上 GitHub，再動手。
-- 改完先 commit＋push 回 GitHub main，再部署 Vercel，不要只部署不推 GitHub。
-- migration 要同步記錄是否已套用到 Supabase 正式專案，未套用的要明說。
+- 推送 GitHub `main` 會自動部署 Vercel 正式站；不得把尚未確認的新功能直接推上 `main`。
+- 新功能一律從最新 `main` 開功能分支，在分支上 commit、push，並部署 Vercel Preview 供使用者確認。使用者確認 Preview 後才可合併 `main`；合併前先完成該功能所需的正式 Supabase migration。
+- migration 要同步記錄是否已套用到 Supabase 正式專案，未套用的要明說。未經使用者確認，不得套用 migration 或合併到 `main`。
+- **目前版本例外狀態（2026/12/24）**：GitHub `main` 含尚未完成的多特典組功能；Vercel 正式站目前刻意 rollback 至 2026/12/21 版本。兩邊暫時不一致是預期狀態，不能因此自動部署、回滾或覆寫任一邊。多特典組須在功能分支完成並經使用者確認，再按上述 migration、合併流程處理。
