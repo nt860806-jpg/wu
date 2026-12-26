@@ -1200,6 +1200,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   });
   const visibleProductGroups = Array.from(visibleProductGroupMap.values());
   const isBatchShippingComplete = (batch: ShippingBatch) => batch.statusCode === 'shipment_completed' || Boolean(batch.isShippingComplete);
+  const normalizeBatchCampaign = (campaign?: string) => (campaign || '')
+    .trim()
+    .replace(/\s*(?:（免二補）|\(免二補\))\s*$/i, '')
+    .trim()
+    .toLowerCase();
   // A shared ALL batch already covers artist-specific batches for the same campaign.
   // Prefer the latest record for duplicate exact topic batches to avoid double counting.
   const currentTopicBatches = batches.filter((batch, index, allBatches) => {
@@ -4686,9 +4691,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
               {activeControllerBatches.map(batch => {
+                const batchCampaignKey = normalizeBatchCampaign(batch.campaign);
+                const matchesBatchArtist = (artist?: string) => batch.artist === 'ALL' || (artist || '').trim().toLowerCase() === batch.artist.toLowerCase();
                 const batchOrdersCount = orders.filter(order => order.orderStatus !== 'cancelled' && (
-                  order.items.some(item => item.campaign === batch.campaign && (batch.artist === 'ALL' || item.artist === batch.artist))
-                  || (order.campaign === batch.campaign && (batch.artist === 'ALL' || order.items.some(item => item.artist === batch.artist)))
+                  order.items.some(item => normalizeBatchCampaign(item.campaign) === batchCampaignKey && matchesBatchArtist(item.artist))
+                  || (normalizeBatchCampaign(order.campaign) === batchCampaignKey && order.items.some(item => matchesBatchArtist(item.artist)))
                 )).length;
                 const matchedStep = ORDER_STATUS_FLOW_STEPS.find(s => s.status === batch.statusCode) || ORDER_STATUS_FLOW_STEPS[0];
                 const batchStatusFlow: OrderStatus[] = ['order_created', 'payment_verifying', 'ordered', 'shipped_kr', 'warehouse', 'flight_transit', 'taiwan_customs_sorting', 'taiwan_sorting_completed', 'domestic_shipping', 'shipment_completed'];
