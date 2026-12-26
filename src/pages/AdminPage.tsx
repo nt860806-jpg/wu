@@ -1055,6 +1055,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [selectedCampaign, setSelectedCampaign] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [orderSortMode, setOrderSortMode] = useState<'time' | 'nameAsc' | 'nameDesc'>('time');
   const [expandedOrderDetails, setExpandedOrderDetails] = useState<Record<string, boolean>>({});
   const [partialOrderedCountDrafts, setPartialOrderedCountDrafts] = useState<Record<string, string>>({});
   const [partialShipmentCountDrafts, setPartialShipmentCountDrafts] = useState<Record<string, string>>({});
@@ -1345,6 +1346,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
     return true;
   });
+  const displayedOrders = orderSortMode === 'time'
+    ? filteredOrders
+    : [...filteredOrders].sort((left, right) => {
+      const nameOrder = left.customerName.localeCompare(right.customerName, 'zh-Hant', { numeric: true, sensitivity: 'base' });
+      const orderedName = orderSortMode === 'nameAsc' ? nameOrder : -nameOrder;
+      return orderedName || right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id);
+    });
   const cancelledOrders = orders.filter(order =>
     order.orderStatus === 'cancelled' ||
     (order.cancellationStatus && order.cancellationStatus !== 'none') ||
@@ -3973,7 +3981,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         </button>
                       </th>
                       <th className="py-3.5 px-4">訂單編號 / 團次</th>
-                      <th className="py-3.5 px-4">訂購人 / 社群暱稱</th>
+                      <th className="py-3.5 px-4">
+                        <button
+                          type="button"
+                          onClick={() => setOrderSortMode(current => current === 'time' ? 'nameAsc' : current === 'nameAsc' ? 'nameDesc' : 'time')}
+                          className="inline-flex items-center gap-1.5 text-left hover:text-rose-600"
+                          aria-label={orderSortMode === 'time' ? '目前依下單時間排序，點擊依姓名升冪排序' : orderSortMode === 'nameAsc' ? '目前依姓名升冪排序，點擊依姓名降冪排序' : '目前依姓名降冪排序，點擊回到下單時間順序'}
+                          title={orderSortMode === 'time' ? '點擊依姓名排序' : orderSortMode === 'nameAsc' ? '目前姓名 A→Z，再點擊反向排序' : '目前姓名 Z→A，再點擊回到下單時間順序'}
+                        >
+                          訂購人 / 社群暱稱
+                          <span className="text-[10px] font-semibold text-rose-600">{orderSortMode === 'time' ? '↕' : orderSortMode === 'nameAsc' ? '姓名 A→Z' : '姓名 Z→A'}</span>
+                        </button>
+                      </th>
                       <th className="py-3.5 px-4">訂購品項 / 特典順序</th>
                       <th className="py-3.5 px-4">金額 / 購物金折抵 / 末五碼</th>
                       <th className="py-3.5 px-4">二補金額 (NT$)</th>
@@ -3989,7 +4008,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         </td>
                       </tr>
                     ) : (
-                      filteredOrders.flatMap(order => {
+                      displayedOrders.flatMap(order => {
                         const campaignGroups = groupOrderItemsByCampaign(order.items, order.campaign).filter(group =>
                           (selectedArtist === 'all' || group.artist === selectedArtist) &&
                           (selectedCampaign === 'all' || group.campaign === selectedCampaign) &&

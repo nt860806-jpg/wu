@@ -509,7 +509,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                               <p className="text-[10px] text-slate-500">目前排序：{(item.randomPreferenceOrder || []).join(' ＞ ') || '尚未選擇'}</p>
                             </>}
                           </div>}
-                          {item.selectedMember && item.product.memberStockLimits?.[item.selectedMember] !== undefined && <p className="mt-1 text-[11px] font-semibold text-slate-500">此款限量 {item.product.memberStockLimits[item.selectedMember]} 件{item.product.memberStockRemaining?.[item.selectedMember] !== undefined ? `，目前剩餘 ${Math.max(0, item.product.memberStockRemaining[item.selectedMember] - cartItems.filter(cartItem => cartItem.product.id === item.product.id && cartItem.selectedMember === item.selectedMember).reduce((sum, cartItem) => sum + cartItem.quantity, 0))} 件` : ''}</p>}
+                          {item.selectedMember && item.product.memberStockRemaining?.[item.selectedMember] !== undefined && <p className="mt-1 text-[11px] font-semibold text-slate-500">目前剩餘 {Math.max(0, item.product.memberStockRemaining[item.selectedMember] - cartItems.filter(cartItem => cartItem.product.id === item.product.id && cartItem.selectedMember === item.selectedMember).reduce((sum, cartItem) => sum + cartItem.quantity, 0))} 件</p>}
                           <div className="flex items-center justify-between mt-3">
                             <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-white">
                               <button
