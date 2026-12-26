@@ -256,11 +256,31 @@ const sortProductsByCreationOrder = (items: Product[]) =>
   [...items].sort((a, b) => productCreationOrder.compare(a.id, b.id));
 
 const keepRelevantBatchRecords = (existing: ShippingBatch[], _products: Product[], _orders: Order[]) => {
+  const canonicalCampaignByTopic = new Map<string, string>();
+  const addCanonicalCampaign = (artist: string, campaign: string, prefer = false) => {
+    const name = campaign.trim();
+    if (!name) return;
+    const key = getBatchTopicKey(artist, name);
+    const previous = canonicalCampaignByTopic.get(key);
+    const hasNoSecondPaymentSuffix = /(?:（免二補）|\(免二補\))\s*$/i.test(name);
+    const previousHasNoSecondPaymentSuffix = previous ? /(?:（免二補）|\(免二補\))\s*$/i.test(previous) : false;
+    if (!previous || (prefer && hasNoSecondPaymentSuffix && !previousHasNoSecondPaymentSuffix) || (!prefer && !canonicalCampaignByTopic.has(key))) {
+      canonicalCampaignByTopic.set(key, name);
+    }
+  };
+  // Current product group names are authoritative. Orders provide a fallback
+  // for historical topics whose products have already been removed.
+  _products.forEach(product => addCanonicalCampaign(product.artist, product.campaign, true));
+  _orders.forEach(order => groupOrderItemsByCampaign(order.items || [], order.campaign).forEach(group =>
+    addCanonicalCampaign(group.artist, group.campaign)
+  ));
+
   const mostRecentByTopic = new Map<string, ShippingBatch>();
   existing.forEach(batch => {
-    const campaign = cleanBatchTopicName(batch.campaign || '');
-    if (!campaign) return;
-    const key = getBatchTopicKey(batch.artist, campaign);
+    const storedCampaign = (batch.campaign || '').trim();
+    if (!storedCampaign) return;
+    const key = getBatchTopicKey(batch.artist, storedCampaign);
+    const campaign = canonicalCampaignByTopic.get(key) || storedCampaign;
     const previous = mostRecentByTopic.get(key);
     if (!previous || (Date.parse(batch.lastUpdated) || 0) >= (Date.parse(previous.lastUpdated) || 0)) {
       mostRecentByTopic.set(key, {
@@ -562,7 +582,7 @@ export default function App() {
         return {
           id: `topic-${encodeURIComponent(key)}`,
           batchCode: `TOPIC-${slug}`,
-          title: cleanBatchTopicName(topic.campaign),
+          title: topic.campaign.trim(),
           artist: topic.artist,
           campaign: topic.campaign,
           statusText: statusCode === 'order_created' ? '目前開放跟團，等待團務物流更新' : '已依現有訂單物流進度同步',
@@ -1553,10 +1573,10 @@ export default function App() {
             || normalizeBatchTopicName(batch.campaign || '') !== oldCampaignKey) return batch;
           return {
             ...batch,
-            campaign: cleanBatchTopicName(newCampaign),
-            title: cleanBatchTopicName(newCampaign),
+            campaign: newCampaign.trim(),
+            title: newCampaign.trim(),
           };
-        }), products, orders));
+        }), products.map(product => product.id === updated.id ? updated : product), orders));
       }
     }
     return true;
