@@ -506,17 +506,10 @@ export default function App() {
     });
   }, [products, cartItems.length]);
 
-  // Keep one logistics controller entry for every product topic, including
-  // delisted topics. Orders can supply progress even when their product is gone.
+  // Create logistics controllers only for topics that have at least one live
+  // order. Product-only topics can be removed without being recreated here.
   useEffect(() => {
     const orderedTopics = new Map<string, { artist: string; campaign: string; statuses: OrderStatus[] }>();
-    products.forEach(product => {
-      if (!product.campaign) return;
-      const artist = product.artist.trim();
-      const campaign = product.campaign.trim();
-      const key = `${artist.toLowerCase()}::${campaign.toLowerCase()}`;
-      if (!orderedTopics.has(key)) orderedTopics.set(key, { artist, campaign, statuses: [] });
-    });
     orders.filter(order => order.orderStatus !== 'cancelled').forEach(order => {
       groupOrderItemsByCampaign(order.items || [], order.campaign).forEach(group => {
         if (!group.campaign) return;
@@ -1278,6 +1271,11 @@ export default function App() {
         || (order.campaign === targetBatch.campaign && order.items.some(item => item.artist === targetBatch.artist))
         || (!order.items.length && order.campaign === targetBatch.campaign)
       : order.batchCode === targetBatch.batchCode;
+    const batchOrders = orders.filter(order => belongsToBatch(order) && order.orderStatus !== 'cancelled');
+    if (newStatus === 'shipment_completed' && batchOrders.length === 0) {
+      window.alert('這個主題目前沒有有效跟團訂單，不能標記為出貨完畢。');
+      return;
+    }
     const updateOrderForBatch = (order: Order): Order => {
       if (!belongsToBatch(order) || order.orderStatus === 'cancelled') return order;
       const groups = groupOrderItemsByCampaign(order.items, order.campaign);
@@ -1336,7 +1334,6 @@ export default function App() {
       })
     );
 
-    const batchOrders = orders.filter(order => belongsToBatch(order) && order.orderStatus !== 'cancelled');
     const updatedById = new Map<string, Order>(batchOrders.map(order => [order.id, updateOrderForBatch(order)] as const));
     const pendingConfirmationStatuses = new Set<OrderStatus>(['order_created', 'pending_payment', 'paid_verifying']);
     const campaignLimitByOrder = new Map<string, Set<string>>();
