@@ -1208,11 +1208,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // A shared ALL batch already covers artist-specific batches for the same campaign.
   // Prefer the latest record for duplicate exact topic batches to avoid double counting.
   const currentTopicBatches = batches.filter((batch, index, allBatches) => {
-    const campaign = (batch.campaign || '').trim().toLowerCase();
+    const campaign = normalizeBatchCampaign(batch.campaign);
     const artist = batch.artist.trim().toLowerCase();
     if (!campaign) return true;
     const sameTopic = allBatches.map((other, otherIndex) => ({ other, otherIndex })).filter(({ other }) =>
-      other.artist.trim().toLowerCase() === artist && (other.campaign || '').trim().toLowerCase() === campaign
+      other.artist.trim().toLowerCase() === artist && normalizeBatchCampaign(other.campaign) === campaign
     );
     const latest = sameTopic.reduce((best, current) => {
       const bestTime = Date.parse(best.other.lastUpdated) || 0;
@@ -1230,7 +1230,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   products.forEach(product => {
     if (selectedArtist !== 'all' && product.artist.toLowerCase() !== selectedArtist.toLowerCase()) return;
     const campaign = product.campaign?.trim();
-    const matchingBatch = currentTopicBatches.find(batch => batch.campaign?.toLowerCase() === campaign?.toLowerCase() && batch.artist.toLowerCase() === product.artist.toLowerCase());
+    const matchingBatch = currentTopicBatches.find(batch => normalizeBatchCampaign(batch.campaign) === normalizeBatchCampaign(campaign) && batch.artist.toLowerCase() === product.artist.toLowerCase());
     if (matchingBatch && isBatchShippingComplete(matchingBatch)) return;
     if (campaign && !campaignMap.has(campaign.toLowerCase())) campaignMap.set(campaign.toLowerCase(), campaign);
   });
@@ -1238,7 +1238,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     groupOrderItemsByCampaign(order.items || [], order.campaign).forEach(group => {
       if (selectedArtist !== 'all' && group.artist.toLowerCase() !== selectedArtist.toLowerCase()) return;
       const campaign = group.campaign?.trim();
-      const matchingBatch = currentTopicBatches.find(batch => batch.campaign?.toLowerCase() === campaign?.toLowerCase() && batch.artist.toLowerCase() === group.artist.toLowerCase());
+      const matchingBatch = currentTopicBatches.find(batch => normalizeBatchCampaign(batch.campaign) === normalizeBatchCampaign(campaign) && batch.artist.toLowerCase() === group.artist.toLowerCase());
       if (matchingBatch && isBatchShippingComplete(matchingBatch)) return;
       if (campaign && !campaignMap.has(campaign.toLowerCase())) campaignMap.set(campaign.toLowerCase(), campaign);
     });
