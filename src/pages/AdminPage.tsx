@@ -4674,7 +4674,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <div key={batch.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-slate-800 truncate">{batch.title}</p>
-                        <p className="text-xs text-slate-600 mt-0.5">{batch.batchCode}・{batch.artist}・{batch.campaign || '未設定主題'}・{batch.lastUpdated}</p>
+                        <p className="text-xs text-slate-600 mt-0.5">{batch.artist}・{batch.campaign || '未設定主題'}・{batch.lastUpdated}</p>
                       </div>
                       <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:ml-auto sm:w-auto">
                         <button type="button" disabled={!isAdmin} onClick={() => onMarkBatchShippingComplete(batch.id, false)} className="px-3 py-2 rounded-xl border border-emerald-300 bg-white text-emerald-800 text-xs font-semibold hover:bg-emerald-100 disabled:opacity-50">移回進行中</button>
@@ -4709,9 +4709,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     {/* Header */}
                     <div className="flex justify-between items-start">
                       <div>
-                        <span className="text-xs font-mono font-bold text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200">
-                          {batch.batchCode}
-                        </span>
                         <div className="flex items-center gap-1 mt-1">
                           <span className="text-[10px] font-mono bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">
                             {batch.artist}
