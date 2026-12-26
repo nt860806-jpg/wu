@@ -3655,9 +3655,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs space-y-5">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 {/* 篩選不同團：嚴格兩層架構 (Requirement 5) */}
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
                   {/* 第一層（根目錄/團體）：Artist */}
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <Filter className="w-4 h-4 text-rose-600" />
                     <span className="text-xs font-bold text-slate-800">
                       藝人團體 (Artist) <span className="text-rose-500">*</span>：
@@ -3687,7 +3687,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         setSelectedCampaign(e.target.value);
                         setSelectedOrderIds([]);
                       }}
-                      className="px-2.5 py-1.5 text-xs font-bold rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-rose-500 cursor-pointer shadow-2xs"
+                      title={selectedCampaign === 'all' ? '全部主題' : selectedCampaign}
+                      className="w-44 min-w-0 max-w-full truncate px-2.5 py-1.5 text-xs font-bold rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-rose-500 cursor-pointer shadow-2xs sm:w-52 lg:w-60"
                     >
                       <option value="all">全部主題</option>
                       {availableCampaigns.map(c => (
@@ -3700,17 +3701,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                   {/* Level 1 & Level 2 Active Badge */}
                   {(selectedArtist !== 'all' || selectedCampaign !== 'all') && (
-                    <div className="flex items-center gap-1.5 text-[11px] font-mono bg-rose-100/70 text-rose-800 px-2.5 py-1 rounded-lg border border-rose-300">
+                    <div className="flex min-w-0 max-w-[18rem] items-center gap-1.5 text-[11px] font-mono bg-rose-100/70 text-rose-800 px-2.5 py-1 rounded-lg border border-rose-300">
                       <Tag className="w-3 h-3 text-rose-600" />
-                      <span className="font-bold">{selectedArtist !== 'all' ? selectedArtist : '全部團體'}</span>
+                      <span className="shrink-0 font-bold">{selectedArtist !== 'all' ? selectedArtist : '全部團體'}</span>
                       <span className="text-rose-400">/</span>
-                      <span className="font-bold">{selectedCampaign !== 'all' ? selectedCampaign : '全部主題'}</span>
+                      <span className="min-w-0 truncate font-bold" title={selectedCampaign !== 'all' ? selectedCampaign : '全部主題'}>{selectedCampaign !== 'all' ? selectedCampaign : '全部主題'}</span>
                     </div>
                   )}
                 </div>
 
                 {/* Search query input */}
-                <div className="relative flex-1 max-w-xs">
+                <div className="relative min-w-[12rem] w-full max-w-xs flex-1 lg:w-64 lg:flex-none">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
