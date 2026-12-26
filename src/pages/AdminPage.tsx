@@ -1995,33 +1995,52 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     });
     updatedOrders.forEach((order, orderId) => onUpdateOrderDetails(orderId, { items: order.items, officialOrderBatchEntries: order.officialOrderBatchEntries }));
   };
-  const exportOfficialOrderHistoryBackup = (artist: string, campaign: string) => {
+  const exportOfficialOrderHistoryBackup = async (artist: string, campaign: string) => {
+    const orderRows: { id: string; data: Order; cancellation_status: Order['cancellationStatus'] }[] = [];
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await supabase.from('orders')
+        .select('id,data,cancellation_status')
+        .order('created_at', { ascending: true })
+        .range(from, from + 499);
+      if (error) {
+        window.alert(`讀取訂單失敗，沒有匯出檔案：${error.message}`);
+        return;
+      }
+      const page = (data || []) as { id: string; data: Order; cancellation_status: Order['cancellationStatus'] }[];
+      orderRows.push(...page);
+      if (page.length < 500) break;
+    }
+    const normalizedKey = (value?: string) => (value || '').trim().toLocaleLowerCase();
+    const targetArtist = normalizedKey(artist);
+    const targetCampaign = normalizedKey(campaign);
     const merged = new Map<string, { title: string; selectedMember: string; quantity: number; extraQuantity: number }>();
-    // Buyer quantities come from the campaign's order lines. Batch entries only
-    // exist after an official order is recorded, so using them as the sole
-    // source silently produced a header-only CSV for older/closed campaigns.
-    orders.forEach(order => {
-      if (order.orderStatus === 'cancelled' || (order.cancellationStatus && order.cancellationStatus !== 'none')) return;
-      order.items.forEach(item => {
+    const processedBatchItems = new Set<string>();
+    orderRows.forEach(({ data: order, cancellation_status }) => {
+      if (!order || order.orderStatus === 'cancelled' || (cancellation_status && cancellation_status !== 'none')) return;
+      (order.items || []).forEach(item => {
         // Historical order snapshots can omit artist/campaign even though the
         // current product record and the order's campaign still identify them.
         const product = findCurrentProductForOrderItem(item, order.campaign, products, productsById);
         const itemArtist = item.artist || product?.artist;
         const itemCampaign = item.campaign || product?.campaign || order.campaign || 'Official_Campaign';
-        if (itemArtist !== artist || itemCampaign !== campaign) return;
+        if (normalizedKey(itemArtist) !== targetArtist || normalizedKey(itemCampaign) !== targetCampaign) return;
         const member = getOfficialOrderVariantLabel(item.selectedMember);
-        const key = `${item.title.trim().toLocaleLowerCase()}::${member.trim().toLocaleLowerCase()}`;
+        const key = `${normalizedKey(item.title)}::${normalizedKey(member)}`;
         const row = merged.get(key) || { title: item.title.trim(), selectedMember: member, quantity: 0, extraQuantity: 0 };
         row.quantity += Math.max(0, item.quantity || 0);
         merged.set(key, row);
       });
       (order.officialOrderBatchEntries || []).forEach(entry => {
-        if (entry.artist !== artist || entry.campaign !== campaign) return;
+        if (normalizedKey(entry.artist) !== targetArtist || normalizedKey(entry.campaign) !== targetCampaign) return;
         entry.items.forEach(item => {
           const member = getOfficialOrderVariantLabel(item.selectedMember);
-          const key = `${item.title.trim().toLocaleLowerCase()}::${member.trim().toLocaleLowerCase()}`;
+          const key = `${normalizedKey(item.title)}::${normalizedKey(member)}`;
+          const batchItemKey = `${entry.batchId}::${targetArtist}::${targetCampaign}::${item.productId}::${normalizedKey(member)}`;
           const row = merged.get(key) || { title: item.title.trim(), selectedMember: member, quantity: 0, extraQuantity: 0 };
-          row.extraQuantity += item.extraQuantity || 0;
+          // The same official purchase batch is copied onto every order it
+          // affects. Count its seller surplus once, not once per buyer order.
+          if (!processedBatchItems.has(batchItemKey)) row.extraQuantity += item.extraQuantity || 0;
+          processedBatchItems.add(batchItemKey);
           merged.set(key, row);
         });
       });
