@@ -13,6 +13,7 @@ import { Product, Artist, ProductCategory } from '../types';
 import { PageHeader } from '../components/PageHeader';
 import { isProductAvailable, supabase } from '../lib/supabase';
 import { useArtistGroups } from '../hooks/useArtistGroups';
+import { getBonusCardGroups } from '../utils/bonusCards';
 import { getProductImageForSelection, getProductImagesForSelection, getProductListingCover, getProductListingGallery, getProductListingKey, getProductThumbnailUrl, sortProductListingItems } from '../utils/productImages';
 
 const startGallerySwipe = (event: React.TouchEvent<HTMLElement>) => {
@@ -194,6 +195,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
 
   const selectedListingProducts = selectedProduct
     ? (productListings.find(listing => listing.products.some(item => item.id === selectedProduct.id))?.products || [selectedProduct])
+    : [];
+  const selectedBonusGroups = selectedProduct
+    ? getBonusCardGroups(selectedListingProducts, selectedProduct.artist, selectedProduct.campaign)
     : [];
   const selectedListingSelections = selectedListingProducts.flatMap(item => {
     if (!selectedListingItems.includes(item.id)) return [];
@@ -728,6 +732,20 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                       </div>
                       <p className="text-[11px] leading-relaxed">{selectedProduct.pobDetail}</p>
                     </div>
+                  )}
+
+                  {selectedBonusGroups.some(group => group.imageUrl || group.description || group.cards?.some(card => card.imageUrl)) && (
+                    <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3" aria-label="官方特典示意圖">
+                      <h4 className="flex items-center gap-1.5 text-xs font-bold text-amber-950"><Sparkles className="h-3.5 w-3.5 text-amber-700" />官方特典示意圖</h4>
+                      {selectedBonusGroups.filter(group => group.imageUrl || group.description || group.cards?.some(card => card.imageUrl)).map(group => (
+                        <div key={group.id} className="space-y-2 rounded-lg border border-amber-100 bg-white/80 p-2">
+                          <p className="text-[11px] font-bold text-amber-950">{group.name}</p>
+                          {group.imageUrl && <img src={group.imageUrl} alt={`${group.name}特典示意圖`} className="max-h-44 w-full rounded-lg border border-amber-100 bg-white object-contain" loading="lazy" decoding="async" referrerPolicy="no-referrer" />}
+                          {group.cards?.some(card => card.imageUrl) && <div className="flex flex-wrap gap-2">{group.cards.filter(card => card.imageUrl).map(card => <figure key={`${group.id}-${card.member}`} className="w-16"><img src={card.imageUrl} alt={`${group.name} ${card.member}特典卡`} className="h-16 w-16 rounded-lg border border-amber-100 object-cover" loading="lazy" decoding="async" referrerPolicy="no-referrer" /><figcaption className="mt-0.5 truncate text-center text-[9px] text-slate-600">{card.member}</figcaption></figure>)}</div>}
+                          {group.description && <p className="whitespace-pre-wrap text-[10px] leading-relaxed text-slate-600">{group.description}</p>}
+                        </div>
+                      ))}
+                    </section>
                   )}
                 </div>
 
