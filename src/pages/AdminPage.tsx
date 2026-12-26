@@ -4772,6 +4772,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         已與本團 <strong>{batchOrdersCount}</strong> 筆跟團訂單即時連動同步
                       </span>
                     </div>
+                    {batchOrdersCount === 0 && (
+                      <button
+                        type="button"
+                        disabled={!isAdmin || !onDeleteBatch}
+                        onClick={() => onDeleteBatch?.(batch.id)}
+                        className="w-full py-2 rounded-xl border border-rose-200 bg-white text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        刪除紀錄
+                      </button>
+                    )}
                   </div>
                 );
               })}
