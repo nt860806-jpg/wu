@@ -1547,6 +1547,18 @@ export default function App() {
           return false;
         }
       }
+      if (shouldRenameCampaign) {
+        const oldCampaignKey = normalizeBatchTopicName(oldCampaign);
+        setBatches(prev => keepRelevantBatchRecords(prev.map(batch => {
+          if (batch.artist.trim().toLowerCase() !== existing.artist.trim().toLowerCase()
+            || normalizeBatchTopicName(batch.campaign || '') !== oldCampaignKey) return batch;
+          return {
+            ...batch,
+            campaign: cleanBatchTopicName(newCampaign),
+            title: `${batch.artist}・${cleanBatchTopicName(newCampaign)} 主題物流`,
+          };
+        }), products, orders));
+      }
     }
     return true;
   };
