@@ -3483,7 +3483,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </div>
                   <section className="rounded-xl border border-cyan-200 bg-white p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-xs font-bold text-slate-800">本次下單核對</h4>
+                      <h4 className="text-xs font-bold text-slate-800">下單核對（含累積多買庫存）</h4>
                       <div className="flex flex-wrap gap-3 text-[11px] font-bold">
                         <span className="text-cyan-800">本次新增 {partialOrderThisBatchTotal.toLocaleString()} 件</span>
                         <span className="text-amber-700">尚待下單 {partialOrderRemainingTotal.toLocaleString()} 件</span>
