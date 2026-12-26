@@ -363,6 +363,8 @@ export interface Order {
   campaignStatuses?: Record<string, OrderStatus>;
   /** Per-customer quantities included in each official partial-order batch. */
   officialOrderBatchEntries?: OfficialOrderBatchEntry[];
+  /** Archived purchase-batch history retained after a campaign is marked shipped. */
+  archivedOfficialOrderBatchEntries?: OfficialOrderBatchEntry[];
   /** Separate second-payment amounts per artist/theme for independently created top-up listings. */
   campaignSecondPaymentAmounts?: Record<string, number>;
   /** Per-order share of Taiwan-arrival freight, retained after logistics history is archived. */
