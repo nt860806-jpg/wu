@@ -115,6 +115,8 @@ export interface BonusCardGroup {
   updatedAt?: string;
   /** Stable order within one Artist + Campaign. */
   displayOrder?: number;
+  /** Preference groups allocate member cards; random/fixed groups count as gifts without entering that queue. */
+  fulfillmentMode?: 'preference' | 'random' | 'fixed';
   triggerMode: 'spend' | 'quantity';
   threshold?: number;
   thresholdCurrency?: 'TWD' | 'KRW' | 'JPY';
@@ -128,15 +130,22 @@ export interface BonusCardGroup {
   preferenceRequired?: boolean;
   allowAllMembers?: boolean;
   allowSealed?: boolean;
+  /** Whether the sealed package exposes the member printed on the enclosed card. */
+  sealedCardVisibility?: 'visible' | 'opaque';
+  /** Set when reserved stock is released back into the assignable pool. */
+  reserveReleasedAt?: string;
+  /** Optional deadline after which missing preferences enter the random fallback queue. */
+  preferenceDeadlineAt?: string;
   description?: string;
   imageUrl?: string;
   inventory?: Record<string, number>;
   allocation?: {
     createdAt: string;
     lockedAt?: string;
-    buyers: Record<string, { email: string; nickname: string; entitledQuota?: number; quota: number; mode?: 'preference' | 'all_members' | 'sealed'; memberOrder?: string[]; sealedQuantity?: number; received: string[] }>;
+    buyers: Record<string, { email: string; nickname: string; orderId?: string; entitledQuota?: number; quota: number; mode?: 'preference' | 'all_members' | 'sealed'; memberOrder?: string[]; sealedQuantity?: number; sealedVisibleQuantity?: number; sealedOpaqueQuantity?: number; randomFallback?: boolean; invalidatedAt?: string; invalidationReason?: string; received: string[] }>;
     remaining: Record<string, number>;
     shortfall?: string;
+    accounting?: { entitled: number; assignedOpen: number; assignedSealedVisible: number; sealedOpaqueRandom: number; randomOrFixedGift: number; unassigned: number; invalidated: number };
   };
 }
 
@@ -158,6 +167,42 @@ export interface BonusCardGroupChoice {
   receivedMembers?: string[];
   unassignedQuantity?: number;
   allocationAt?: string;
+  entitlementSnapshot?: BonusCardGroupEntitlementSnapshot;
+  backfillStatus?: 'not_required' | 'pending' | 'submitted' | 'expired_random' | 'locked';
+  submittedAt?: string;
+  invalidatedAt?: string;
+  invalidationReason?: string;
+}
+
+/** Immutable order-local copy of the qualification calculation at the trigger order. */
+export interface BonusCardGroupEntitlementSnapshot {
+  eventId: string;
+  groupId: string;
+  groupName?: string;
+  fulfillmentMode?: 'preference' | 'random' | 'fixed';
+  triggerOrderId?: string;
+  triggerOrderCreatedAt: string;
+  triggerMode: 'spend' | 'quantity';
+  eligibleAmount: number;
+  eligibleQuantity: number;
+  cumulativeAmountSnapshot: number;
+  cumulativeQuantitySnapshot: number;
+  previousEarnedQuantitySnapshot: number;
+  earnedQuantitySnapshot: number;
+  newlyEntitledQuantity: number;
+  ruleSnapshot: { threshold?: number; thresholdCurrency?: 'TWD' | 'KRW' | 'JPY'; quantityStep?: number; quantityAward?: number };
+  paymentConfirmedAt?: string;
+}
+
+export interface BonusCardGroupEntitlementReversal {
+  eventId: string;
+  groupId: string;
+  sourceOrderId: string;
+  reversedEntitlementQuantity: number;
+  reversedAmount: number;
+  reversedEligibleQuantity: number;
+  reason: 'cancelled' | 'refund' | 'return' | 'quantity_changed';
+  createdAt: string;
 }
 
 export interface CartItem {
@@ -333,6 +378,8 @@ export interface Order {
   bonusCardPreference?: string;
   /** Per-series choices. Legacy single-series orders continue to use the fields below. */
   bonusCardGroupChoices?: Record<string, BonusCardGroupChoice>;
+  bonusCardGroupEntitlementSnapshots?: Record<string, BonusCardGroupEntitlementSnapshot>;
+  bonusCardGroupEntitlementReversals?: BonusCardGroupEntitlementReversal[];
   /** Cumulative earned quantity shown at checkout for this Artist + Campaign. */
   bonusCardEntitledQuantity?: number;
   bonusCardMode?: 'preference' | 'all_members' | 'sealed';

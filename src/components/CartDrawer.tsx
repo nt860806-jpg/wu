@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight, ShieldCheck, Check, AlertCircle, Sparkles } from 'lucide-react';
-import { CartItem, Order, OrderItem, Product, UserProfile, normalizeOfficialPaymentAccount } from '../types';
+import { BonusCardGroup, BonusCardGroupEntitlementSnapshot, CartItem, Order, OrderItem, Product, UserProfile, normalizeOfficialPaymentAccount } from '../types';
 import { BRAND_CONFIG } from '../data/mockData';
 import { groupOrderItemsByCampaign } from '../utils/orderUtils';
 import { getProductImageForSelection, getProductThumbnailUrl } from '../utils/productImages';
 import { isProductAvailable } from '../lib/supabase';
 import { BonusCardMode, formatBonusCardChoice, getBonusCardChoice, getBonusCardGroups } from '../utils/bonusCards';
+import { calculateBonusEntitlementEvents, hasCompleteBonusCardRanking, isBonusOrderEligible } from '../utils/bonusEntitlements';
 
 const SHIPPING_ENHANCEMENT_OPTIONS = [
   { value: 'none', label: '不需加購', fee: 0 },
@@ -119,20 +120,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     (currentUser?.email && order.email?.trim().toLowerCase() === currentUser.email.trim().toLowerCase())
     || (currentUser?.phone && order.phone.replace(/\D/g, '') === currentUser.phone.replace(/\D/g, ''))
   );
-  type BonusCampaignConfig = { key: string; groupId: string; name: string; artist: string; campaign: string; triggerMode: 'spend' | 'quantity'; threshold?: number; thresholdCurrency: NonNullable<Product['bonusCardThresholdCurrency']>; quantityStep: number; quantityAward: number; rewardProductIds: string[]; setSize: number; members: string[]; cards: NonNullable<NonNullable<Product['bonusCardGroups']>[number]['cards']>; preferenceRequired: boolean; allowAllMembers: boolean; allowSealed: boolean; description: string; imageUrl?: string; displayOrder: number; legacy: boolean };
+  type BonusCampaignConfig = { key: string; group: BonusCardGroup; groupId: string; name: string; fulfillmentMode: 'preference' | 'random' | 'fixed'; artist: string; campaign: string; triggerMode: 'spend' | 'quantity'; threshold?: number; thresholdCurrency: NonNullable<Product['bonusCardThresholdCurrency']>; quantityStep: number; quantityAward: number; rewardProductIds: string[]; setSize: number; members: string[]; cards: NonNullable<NonNullable<Product['bonusCardGroups']>[number]['cards']>; preferenceRequired: boolean; allowAllMembers: boolean; allowSealed: boolean; sealedCardVisibility: 'visible' | 'opaque'; preferenceDeadlineAt?: string; description: string; imageUrl?: string; displayOrder: number; legacy: boolean };
   const bonusCampaignMap = new Map<string, BonusCampaignConfig>();
   cartItems.forEach(cartItem => {
     const product = cartItem.product;
     getBonusCardGroups(cartItems.filter(item => item.product.artist === product.artist && item.product.campaign === product.campaign).map(item => item.product), product.artist, product.campaign).forEach(group => {
       const key = `${campaignKey(product.artist, product.campaign)}::${group.id}`;
       if (!bonusCampaignMap.has(key)) bonusCampaignMap.set(key, {
-        key, groupId: group.id, name: group.name, artist: product.artist, campaign: product.campaign,
+        key, group, groupId: group.id, name: group.name, fulfillmentMode: group.fulfillmentMode ?? 'preference', artist: product.artist, campaign: product.campaign,
         triggerMode: group.triggerMode, threshold: group.threshold, thresholdCurrency: group.thresholdCurrency || 'TWD',
         quantityStep: group.quantityStep || 1, quantityAward: group.quantityAward || 1,
         rewardProductIds: group.eligibleProductIds, setSize: group.setSize, members: group.members,
         cards: group.cards || [],
         preferenceRequired: group.preferenceRequired ?? true, allowAllMembers: group.allowAllMembers ?? true,
-        allowSealed: group.allowSealed ?? true, description: group.description || '', imageUrl: group.imageUrl,
+        allowSealed: group.allowSealed ?? true, sealedCardVisibility: group.sealedCardVisibility ?? 'opaque', preferenceDeadlineAt: group.preferenceDeadlineAt, description: group.description || '', imageUrl: group.imageUrl,
         displayOrder: group.displayOrder ?? 0,
         legacy: group.id.startsWith('legacy-'),
       });
@@ -145,7 +146,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         return item.price || 0;
       };
       const cartCampaignItems = cartItems.filter(item => item.product.artist === config.artist && item.product.campaign === config.campaign);
-      const priorCampaignItems = memberOrders.filter(order => order.paymentStatus === 'paid' && order.orderStatus !== 'cancelled')
+      const priorCampaignItems = memberOrders.filter(order => isBonusOrderEligible(order, config.artist, config.campaign))
         .flatMap(order => order.items.filter(item => item.artist === config.artist && item.campaign === config.campaign));
       const cartEligible = config.triggerMode === 'spend'
         ? cartCampaignItems.filter(item => config.legacy ? item.product.bonusCardEligible !== false : config.rewardProductIds.includes(item.product.id)).reduce((sum, item) => sum + eligibleAmount(item.product) * item.quantity, 0)
@@ -155,16 +156,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         : priorCampaignItems.filter(item => config.rewardProductIds.includes(item.productId)).reduce((sum, item) => sum + item.quantity, 0);
       const priorPreferenceOrder = memberOrders.filter(order => order.items.some(item => item.artist === config.artist && item.campaign === config.campaign) && (order.bonusCardGroupChoices?.[config.groupId] || (config.legacy && (order.bonusCardPreference?.trim() || order.bonusCardMode || order.pobPreference?.trim()))))
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
-      const required = config.triggerMode === 'spend'
-        ? Math.floor((priorEligible + cartEligible) / Math.max(1, config.threshold || 0))
-        : Math.floor((priorEligible + cartEligible) / Math.max(1, config.quantityStep)) * config.quantityAward;
-      const priorEntitled = config.triggerMode === 'spend'
+      const calculatedPriorEntitled = config.triggerMode === 'spend'
         ? Math.floor(priorEligible / Math.max(1, config.threshold || 0))
         : Math.floor(priorEligible / Math.max(1, config.quantityStep)) * config.quantityAward;
+      const priorEvents = calculateBonusEntitlementEvents(memberOrders, config.group, config.artist, config.campaign);
+      const savedSnapshots = priorEvents.map(event => event.snapshot).sort((a, b) => a.triggerOrderCreatedAt.localeCompare(b.triggerOrderCreatedAt));
+      const latestSnapshot = savedSnapshots[savedSnapshots.length - 1];
+      const priorAmount = latestSnapshot ? latestSnapshot.cumulativeAmountSnapshot : priorEligible;
+      const priorQuantity = latestSnapshot ? latestSnapshot.cumulativeQuantitySnapshot : priorEligible;
+      const priorEntitled = priorEvents.length ? priorEvents.reduce((sum, event) => sum + event.newlyEntitledQuantity, 0) : calculatedPriorEntitled;
+      const required = config.triggerMode === 'spend'
+        ? Math.floor((priorAmount + cartEligible) / Math.max(1, config.threshold || 0))
+        : Math.floor((priorQuantity + cartEligible) / Math.max(1, config.quantityStep)) * config.quantityAward;
       const savedChoice = priorPreferenceOrder?.bonusCardGroupChoices?.[config.groupId];
       const choice = savedChoice ? { mode: savedChoice.mode, memberOrder: savedChoice.memberOrder || [], notes: savedChoice.notes || '' } : priorPreferenceOrder && config.legacy ? getBonusCardChoice(priorPreferenceOrder) : { mode: 'preference' as BonusCardMode, memberOrder: [], notes: '' };
       const allowedMode = choice.mode === 'all_members' ? config.allowAllMembers : choice.mode !== 'sealed' || config.allowSealed;
-      return { ...config, required, orderEntitled: Math.max(0, required - priorEntitled), preference: Boolean(priorPreferenceOrder), saved: choice.memberOrder, mode: allowedMode ? choice.mode : 'preference' as BonusCardMode, savedNotes: choice.notes, maxSelection: config.members.length };
+      return { ...config, required, priorEligible: config.triggerMode === 'spend' ? priorAmount : priorQuantity, cartEligible, orderEntitled: Math.max(0, required - priorEntitled), preference: Boolean(priorPreferenceOrder), saved: choice.memberOrder, mode: allowedMode ? choice.mode : 'preference' as BonusCardMode, savedNotes: choice.notes, maxSelection: config.members.length };
     });
 
   const handleStartCheckout = () => {
@@ -246,10 +253,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
     const incompleteBonus = bonusCampaigns.find(config => {
+      if (config.fulfillmentMode !== 'preference') return false;
       if (config.required <= 0) return false;
       const mode = bonusCardModes[config.key] || config.mode || 'preference';
-      return ((config.preferenceRequired || mode === 'sealed') && (mode === 'preference' || mode === 'sealed'))
-        && (bonusCardPreferences[config.key] ?? config.saved).length !== config.maxSelection;
+      return !hasCompleteBonusCardRanking(bonusCardPreferences[config.key] ?? config.saved, config.members);
     });
     if (incompleteBonus) {
       setErrorMessage('請依所選滿額卡模式完成成員志願排序。');
@@ -290,7 +297,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       const groupFirstPaymentTotal = groupSubtotal - groupShippingDeduction + groupShippingEnhancementFee;
       const groupWalletCredit = Math.min(walletRemaining, Math.max(0, groupFirstPaymentTotal));
       walletRemaining -= groupWalletCredit;
-      const campaignBonusConfigs = bonusCampaigns.filter(config => config.artist === group.artist && config.campaign === group.campaign && config.required > 0);
+      const allCampaignBonusConfigs = bonusCampaigns.filter(config => config.artist === group.artist && config.campaign === group.campaign && config.required > 0);
+      const campaignBonusConfigs = allCampaignBonusConfigs.filter(config => config.fulfillmentMode === 'preference');
       const bonusChoices: NonNullable<Order['bonusCardGroupChoices']> = Object.fromEntries(campaignBonusConfigs.map(config => {
         const mode = bonusCardModes[config.key] || config.mode;
         return [config.groupId, {
@@ -300,9 +308,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           entitledQuantity: config.orderEntitled,
           accumulatedEntitledQuantity: config.required,
           mode,
-          memberOrder: mode === 'all_members' ? [] : bonusCardPreferences[config.key] ?? config.saved,
+          memberOrder: bonusCardPreferences[config.key] ?? config.saved,
           notes: mode === 'sealed' ? bonusCardNotes[config.key] ?? config.savedNotes : '',
         }];
+      }));
+      const bonusSnapshots: NonNullable<Order['bonusCardGroupEntitlementSnapshots']> = Object.fromEntries(allCampaignBonusConfigs.filter(config => group.items.some(item => item.artist === config.artist && item.campaign === config.campaign && config.rewardProductIds.includes(item.productId) && (config.triggerMode !== 'spend' || !config.legacy || item.bonusCardEligible !== false))).map(config => {
+        const qualifyingItems = group.items.filter(item => item.artist === config.artist && item.campaign === config.campaign && config.rewardProductIds.includes(item.productId) && (config.triggerMode !== 'spend' || !config.legacy || item.bonusCardEligible !== false));
+        const eligibleAmount = config.triggerMode === 'spend' ? qualifyingItems.reduce((sum, item) => {
+          const unit = config.thresholdCurrency === 'KRW' ? item.krwPrice || 0 : config.thresholdCurrency === 'JPY' ? item.jpyPrice || 0 : item.price || 0;
+          return sum + unit * item.quantity;
+        }, 0) : 0;
+        const eligibleQuantity = config.triggerMode === 'quantity' ? qualifyingItems.reduce((sum, item) => sum + item.quantity, 0) : 0;
+        const priorAmount = config.triggerMode === 'spend' ? config.priorEligible : 0;
+        const priorQuantity = config.triggerMode === 'quantity' ? config.priorEligible : 0;
+        const newlyEntitledQuantity = config.orderEntitled;
+        const snapshot: BonusCardGroupEntitlementSnapshot = {
+          eventId: `checkout:${createdAt}:${config.groupId}`, groupId: config.groupId, groupName: config.name, fulfillmentMode: config.fulfillmentMode, triggerOrderCreatedAt: createdAt,
+          triggerMode: config.triggerMode, eligibleAmount, eligibleQuantity,
+          cumulativeAmountSnapshot: priorAmount + eligibleAmount,
+          cumulativeQuantitySnapshot: priorQuantity + eligibleQuantity,
+          previousEarnedQuantitySnapshot: Math.max(0, config.required - newlyEntitledQuantity),
+          earnedQuantitySnapshot: config.required, newlyEntitledQuantity,
+          ruleSnapshot: { threshold: config.threshold, thresholdCurrency: config.thresholdCurrency, quantityStep: config.quantityStep, quantityAward: config.quantityAward },
+        };
+        return [config.groupId, snapshot];
       }));
       const legacyBonus = campaignBonusConfigs.length === 1 && campaignBonusConfigs[0].legacy ? campaignBonusConfigs[0] : undefined;
       const legacyValue = legacyBonus ? bonusChoices[legacyBonus.groupId] : undefined;
@@ -338,6 +367,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         campaign: group.campaign,
         notes: orderNotes.trim(),
         bonusCardGroupChoices: Object.keys(bonusChoices).length ? bonusChoices : undefined,
+        bonusCardGroupEntitlementSnapshots: Object.keys(bonusSnapshots).length ? bonusSnapshots : undefined,
         bonusCardPreference: legacyChoice ? formatBonusCardChoice(legacyChoice) : undefined,
         bonusCardEntitledQuantity: legacyValue?.entitledQuantity,
         bonusCardMode: legacyChoice?.mode,
@@ -689,18 +719,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <p className="text-[10px] text-slate-500">加購費每次結帳收取一次，會列入本次首波應付金額。</p>
               </section>
 
-              {bonusCampaigns.filter(config => config.required > 0).map(config => {
+              {bonusCampaigns.filter(config => config.fulfillmentMode === 'preference' && config.required > 0).map(config => {
                 const mode = bonusCardModes[config.key] || config.mode;
                 const current = bonusCardPreferences[config.key] ?? config.saved;
                 const setOrder = (next: string[]) => setBonusCardPreferences(previous => ({ ...previous, [config.key]: next }));
                 return <section key={config.key} className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="text-xs font-bold text-amber-950">官方特典／滿額小卡許願區・{config.name}</h4>
-                    {!config.preference && mode !== 'all_members' && <button type="button" onClick={() => setOrder([])} className="text-[10px] font-bold text-amber-800 underline">全部重來</button>}
+                    {!config.preference && <button type="button" onClick={() => setOrder([])} className="text-[10px] font-bold text-amber-800 underline">全部重來</button>}
                   </div>
                   {config.imageUrl && <img src={config.imageUrl} alt={`${config.name}特典`} className="max-h-44 w-full rounded-lg border border-amber-100 bg-white object-contain" />}
                   {config.description && <p className="whitespace-pre-wrap rounded-lg bg-white/70 p-2 text-[11px] leading-relaxed text-slate-700">{config.description}</p>}
-                  <p className="text-[10px] text-amber-900/80">{config.artist}・{config.campaign}・{config.triggerMode === 'spend' ? `每滿 ${config.thresholdCurrency === 'KRW' ? '₩' : config.thresholdCurrency === 'JPY' ? '¥' : 'NT$'} ${(config.threshold || 0).toLocaleString()}` : `指定商品每滿 ${config.quantityStep} 件送 ${config.quantityAward} 張`}，本筆應得 {config.orderEntitled} 張（累計 {config.required} 張）。</p>
+                  <p className="text-[10px] text-amber-900/80">{config.artist}・{config.campaign}・{config.triggerMode === 'spend' ? `每滿 ${config.thresholdCurrency === 'KRW' ? '₩' : config.thresholdCurrency === 'JPY' ? '¥' : 'NT$'} ${(config.threshold || 0).toLocaleString()}` : `指定商品每滿 ${config.quantityStep} 件送 ${config.quantityAward} 張`}；歷史累計 {config.priorEligible.toLocaleString()} + 本次 {config.cartEligible.toLocaleString()} = 累計符合 {config.required} 張，本次新增 {config.orderEntitled} 張；再累計 {Math.max(1, (config.triggerMode === 'spend' ? config.threshold || 1 : config.quantityStep) - ((config.priorEligible + config.cartEligible) % Math.max(1, config.triggerMode === 'spend' ? config.threshold || 1 : config.quantityStep))).toLocaleString()} 可再多得一張。</p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     {([
                       ['preference', '排志願序', '一般分配'],
@@ -710,8 +740,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <span className="block">{title}</span><span className="mt-0.5 block text-[10px] font-normal text-slate-500">{subtitle}</span>
                     </button>)}
                   </div>
-                  {mode === 'all_members' ? <p className="rounded-lg bg-white/80 p-2 text-[10px] leading-relaxed text-slate-600">系統依各成員剩餘庫存由多到少分配，先避免同一買家拿到重複成員；只有其他成員無庫存時才重複。</p> : <>
-                    <p className="text-[10px] text-amber-900/80">{mode === 'sealed' ? `保留原包裝不拆；${config.preferenceRequired ? '請完成完整志願排序供可辨識款式參考。' : '可選擇是否填寫志願排序。'}` : config.preferenceRequired ? `請依志願順序排列全部 ${config.members.length} 位成員（不可重複）。` : `志願排序為選填，最多 ${config.members.length} 位成員。`}</p>
+                  {mode === 'all_members' && <p className="rounded-lg bg-white/80 p-2 text-[10px] leading-relaxed text-slate-600">系統依各成員剩餘庫存由多到少分配，先避免同一買家拿到重複成員；只有其他成員無庫存時才重複。仍請排滿全部成員，供訂單核對。</p>}
+                  <>
+                    {mode !== 'all_members' && <p className="text-[10px] text-amber-900/80">{mode === 'sealed' ? `保留原包裝不拆；仍請排滿 ${config.members.length} 位成員。${config.sealedCardVisibility === 'visible' ? '透明包裝會依順位分配卡面。' : '不透明包裝隨機拿取、不扣拆卡庫存。'}` : `請依志願順序排列全部 ${config.members.length} 位成員（不可重複）。`}</p>}
                     {config.members.length !== config.setSize && <p className="text-[10px] font-bold text-rose-600">團務設定的成員數與整套張數不一致，請聯絡團長修正。</p>}
                     <div className="grid grid-cols-3 gap-1.5">
                       {config.members.map(member => {
@@ -721,9 +752,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         return <button key={`${config.key}-${member}`} type="button" onClick={() => setOrder(current.includes(member) ? current.filter(value => value !== member) : current.length < config.maxSelection ? [...current, member] : current)} className={`flex min-w-0 items-center gap-1 rounded-lg border px-2 py-2 text-left text-[10px] font-bold ${selected ? 'border-amber-400 bg-white text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`}><span className="min-w-0 flex-1 truncate">{card?.imageUrl && <img src={card.imageUrl} alt="" className="mb-1 h-12 w-full rounded object-cover" />}{member}{card?.note && <small className="mt-0.5 block truncate font-normal text-slate-500">{card.note}</small>}</span><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] ${selected ? 'bg-amber-500 text-white' : 'bg-slate-100 text-slate-400'}`}>{selected ? index + 1 : ''}</span></button>;
                       })}
                     </div>
-                    <p className="text-[10px] text-slate-600">目前志願：{current.join(' ＞ ') || (config.preferenceRequired ? '尚未選擇' : '未填寫（選填）')}</p>
+                    <p className="text-[10px] text-slate-600">目前志願：{current.join(' ＞ ') || '尚未選擇'}</p>
                     {mode === 'sealed' && <label className="block text-[10px] font-semibold text-slate-700">包裝備註（選填）<input type="text" maxLength={500} value={bonusCardNotes[config.key] ?? config.savedNotes} onChange={event => setBonusCardNotes(previous => ({ ...previous, [config.key]: event.target.value }))} placeholder="例如：請保留外包裝" className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs" /></label>}
-                  </>}
+                  </>
                 </section>;
               })}
 
