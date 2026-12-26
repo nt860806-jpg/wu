@@ -4691,6 +4691,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   || (order.campaign === batch.campaign && (batch.artist === 'ALL' || order.items.some(item => item.artist === batch.artist)))
                 )).length;
                 const matchedStep = ORDER_STATUS_FLOW_STEPS.find(s => s.status === batch.statusCode) || ORDER_STATUS_FLOW_STEPS[0];
+                const batchStatusFlow: OrderStatus[] = ['order_created', 'payment_verifying', 'ordered', 'shipped_kr', 'warehouse', 'flight_transit', 'taiwan_customs_sorting', 'taiwan_sorting_completed', 'domestic_shipping', 'shipment_completed'];
+                const currentBatchStatusIndex = batchStatusFlow.indexOf(batch.statusCode);
+                const nextBatchStatus = currentBatchStatusIndex >= 0 && currentBatchStatusIndex < batchStatusFlow.length - 1
+                  ? batchStatusFlow[currentBatchStatusIndex + 1]
+                  : undefined;
 
                 return (
                   <div key={batch.id} className="p-6 rounded-3xl border border-slate-200 bg-slate-50/70 space-y-4 shadow-2xs">
@@ -4735,7 +4740,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-400 focus:outline-rose-500 cursor-pointer text-slate-900"
                       >
                         {ORDER_STATUS_FLOW_STEPS.map(step => (
-                          <option key={step.status} value={step.status}>
+                          <option key={step.status} value={step.status} disabled={batchOrdersCount === 0 && step.status === 'shipment_completed'}>
                             {step.label}
                           </option>
                         ))}
@@ -4745,17 +4750,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     {/* Advance to next status button (Requirement 1: 僅限管理員) */}
                     <button
                       type="button"
-                      disabled={!isAdmin}
+                      disabled={!isAdmin || (batchOrdersCount === 0 && nextBatchStatus === 'shipment_completed')}
                       onClick={() => {
                         if (!isAdmin) {
                           alert('⚠️ 權限不足：推進物流狀態僅限管理員具備權限！');
                           return;
                         }
-                        const flow: OrderStatus[] = ['order_created', 'payment_verifying', 'ordered', 'shipped_kr', 'warehouse', 'flight_transit', 'taiwan_customs_sorting', 'taiwan_sorting_completed', 'domestic_shipping', 'shipment_completed'];
-                        const currentIndex = flow.indexOf(batch.statusCode);
-                        if (currentIndex >= 0 && currentIndex < flow.length - 1) handleBatchControllerChange(batch.id, flow[currentIndex + 1]);
-                        else if (currentIndex < 0) onAdvanceBatchStatus(batch.id);
+                        if (currentBatchStatusIndex >= 0 && currentBatchStatusIndex < batchStatusFlow.length - 1) handleBatchControllerChange(batch.id, batchStatusFlow[currentBatchStatusIndex + 1]);
+                        else if (currentBatchStatusIndex < 0) onAdvanceBatchStatus(batch.id);
                       }}
+                      title={batchOrdersCount === 0 && nextBatchStatus === 'shipment_completed' ? '沒有有效跟團訂單，不能標記為出貨完畢' : undefined}
                       className="w-full py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-xs"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
