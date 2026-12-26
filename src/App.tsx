@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { ActivePage, Product, Order, ShippingBatch, CartItem, UserProfile, OrderStatus, WalletTransaction, BonusCardGroupChoice } from './types';
+import { ActivePage, Product, Order, ShippingBatch, CartItem, UserProfile, OrderStatus, WalletTransaction, BonusCardGroupChoice, BonusCardGroup } from './types';
 import { 
   INITIAL_PRODUCTS, 
   INITIAL_SHIPPING_BATCHES, 
@@ -71,8 +71,10 @@ import { getOrderCampaignStatus, groupOrderItemsByCampaign, isPaymentConfirmedBy
 import { BonusCardChoice, formatBonusCardChoice } from './utils/bonusCards';
 import { getTopSellingProductIds } from './utils/productPopularity';
 import { sortProductListingItems } from './utils/productImages';
+import { appendBonusEntitlementReversal } from './utils/bonusEntitlements';
 
 const getBatchTopicKey = (artist: string, campaign: string) => `${artist.trim().toLowerCase()}::${campaign.trim().toLowerCase()}`;
+type SavedBonusAllocationBuyer = NonNullable<NonNullable<BonusCardGroup['allocation']>['buyers'][string]>;
 const getOrderVariantInventoryKey = (artist: string, campaign: string, productId: string, selectedMember?: string) =>
   JSON.stringify([artist, campaign, productId, selectedMember?.trim() || '通版']);
 const TWICE_11TH_MINA_REPAIR_BATCH_ID = 'repair-twice-11th-01-mina-five-v1';
@@ -1021,7 +1023,7 @@ export default function App() {
     if (!order) return false;
     const isUnpaid = isOrderAwaitingPayment(order);
     const refundEligibleAtCancellation = isOrderInPaymentVerification(order);
-    const updated: Order = {
+    const updated: Order = appendBonusEntitlementReversal({
       ...order,
       orderStatus: 'cancelled',
       cancellationStatus: isUnpaid ? 'cancelled_unpaid' : 'awaiting_choice',
@@ -1035,13 +1037,34 @@ export default function App() {
           : '商品未能向官方購得；此訂單不在匯款核對階段，僅提供轉為購物金。',
       cancelledAt: new Date().toISOString(),
       cancelledBy: currentUser.email,
-    };
+    }, 'cancelled');
     const { error } = await supabase.from('orders').update({
       data: updated,
       cancellation_status: isUnpaid ? 'none' : updated.cancellationStatus,
       updated_at: new Date().toISOString(),
     }).eq('id', orderId);
     if (error) { window.alert(`取消訂單失敗：${error.message}`); return false; }
+    for (const [groupId, choice] of Object.entries(updated.bonusCardGroupChoices || {})) {
+      const allocationProduct = products.find(product => product.bonusCardGroups?.some(group => group.id === groupId));
+      const bonusGroup = allocationProduct?.bonusCardGroups?.find(group => group.id === groupId);
+      const allocation = bonusGroup?.allocation;
+      const allocationEntry = allocation && (Object.entries(allocation.buyers) as [string, SavedBonusAllocationBuyer][]).find(([key, buyer]) => key === orderId || buyer.orderId === orderId);
+      if (!allocationProduct || !bonusGroup || !allocation || !allocationEntry || allocationEntry[1].invalidatedAt) continue;
+      const [allocationKey, buyer] = allocationEntry;
+      const released = [...(buyer.received || [])];
+      const remaining = { ...allocation.remaining };
+      released.forEach(member => { remaining[member] = (remaining[member] || 0) + 1; });
+      const invalidatedAt = updated.cancelledAt || new Date().toISOString();
+      const invalidatedBuyer = { ...buyer, received: [], invalidatedAt, invalidationReason: 'cancelled' };
+      const updatedAllocation = {
+        ...allocation,
+        buyers: { ...allocation.buyers, [allocationKey]: invalidatedBuyer },
+        remaining,
+        accounting: allocation.accounting ? { ...allocation.accounting, invalidated: allocation.accounting.invalidated + (buyer.entitledQuota ?? buyer.quota) } : undefined,
+      };
+      const saved = await handleUpdateProduct({ ...allocationProduct, bonusCardGroups: allocationProduct.bonusCardGroups?.map(group => group.id === groupId ? { ...group, allocation: updatedAllocation, updatedAt: invalidatedAt } : group) });
+      if (!saved) window.alert(`訂單已取消，但「${choice.groupName || '特典組'}」庫存釋回未同步；請重新執行分配。`);
+    }
     setOrders(prev => prev.map(item => item.id === orderId ? updated : item));
     return true;
   };
@@ -1068,7 +1091,30 @@ export default function App() {
       window.alert('取消品項失敗：伺服器沒有回傳更新後的訂單。');
       return null;
     }
-    const updatedOrder = normalizeOrderPaymentStatus(result.order_data);
+    let updatedOrder = normalizeOrderPaymentStatus(result.order_data);
+    const previousOrder = orders.find(order => order.id === orderId);
+    if (previousOrder?.bonusCardGroupEntitlementSnapshots) {
+      updatedOrder = appendBonusEntitlementReversal({ ...previousOrder, ...updatedOrder, bonusCardGroupEntitlementSnapshots: previousOrder.bonusCardGroupEntitlementSnapshots, bonusCardGroupChoices: previousOrder.bonusCardGroupChoices }, 'quantity_changed');
+      const { error: reversalError } = await supabase.from('orders').update({ data: updatedOrder, updated_at: new Date().toISOString() }).eq('id', orderId);
+      if (reversalError) {
+        window.alert(`品項已取消，但特典沖銷紀錄未儲存：${reversalError.message}。請先重新整理並重新執行分配。`);
+        return null;
+      }
+      for (const [groupId, choice] of Object.entries(updatedOrder.bonusCardGroupChoices || {})) {
+        const allocationProduct = products.find(product => product.bonusCardGroups?.some(group => group.id === groupId));
+        const bonusGroup = allocationProduct?.bonusCardGroups?.find(group => group.id === groupId);
+        const allocation = bonusGroup?.allocation;
+        const allocationEntry = allocation && (Object.entries(allocation.buyers) as [string, SavedBonusAllocationBuyer][]).find(([key, buyer]) => key === orderId || buyer.orderId === orderId);
+        if (!allocationProduct || !bonusGroup || !allocation || !allocationEntry || allocationEntry[1].invalidatedAt) continue;
+        const [allocationKey, buyer] = allocationEntry;
+        const remaining = { ...allocation.remaining };
+        (buyer.received || []).forEach(member => { remaining[member] = (remaining[member] || 0) + 1; });
+        const invalidatedAt = new Date().toISOString();
+        const updatedAllocation = { ...allocation, buyers: { ...allocation.buyers, [allocationKey]: { ...buyer, received: [], invalidatedAt, invalidationReason: 'quantity_changed' } }, remaining, accounting: allocation.accounting ? { ...allocation.accounting, invalidated: allocation.accounting.invalidated + (buyer.entitledQuota ?? buyer.quota) } : undefined };
+        const saved = await handleUpdateProduct({ ...allocationProduct, bonusCardGroups: allocationProduct.bonusCardGroups?.map(group => group.id === groupId ? { ...group, allocation: updatedAllocation, updatedAt: invalidatedAt } : group) });
+        if (!saved) window.alert(`品項已取消，但「${choice.groupName || '特典組'}」庫存釋回未同步；請重新執行分配。`);
+      }
+    }
     setOrders(previous => previous.map(order => order.id === orderId ? updatedOrder : order));
     const { data: walletRows, error: walletError } = await supabase
       .from('wallet_transactions')

@@ -81,6 +81,8 @@ export const OrderStatusPage: React.FC<OrderStatusPageProps> = ({
   const searchedOrderGroups = searchedOrder ? groupOrderItemsByCampaign(searchedOrder.items, searchedOrder.campaign) : [];
   const bonusCardChoice = searchedOrder ? getBonusCardChoice(searchedOrder) : null;
   const hasBonusCardInfo = Boolean(searchedOrder && (
+    searchedOrder.bonusCardGroupEntitlementSnapshots
+    ||
     searchedOrder.bonusCardGroupChoices
     ||
     searchedOrder.bonusCardEntitledQuantity !== undefined
@@ -453,6 +455,7 @@ export const OrderStatusPage: React.FC<OrderStatusPageProps> = ({
                   <p className="text-slate-700">滿額卡志願順序：<strong className="text-amber-900">{bonusCardChoice.memberOrder.length ? bonusCardChoice.memberOrder.join(' ＞ ') : '尚未填寫'}</strong></p>
                   {bonusCardChoice.notes && <p className="text-slate-700">特典備註：<strong className="text-amber-900">{bonusCardChoice.notes}</strong></p>}
                   </>}
+                  {(Object.entries(searchedOrder.bonusCardGroupEntitlementSnapshots || {}) as [string, NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]][]).filter(([groupId]) => !searchedOrder.bonusCardGroupChoices?.[groupId]).map(([groupId, snapshot]) => <p key={groupId} className="text-slate-700">特典組：<strong className="text-amber-900">{snapshot.groupName || '特典組'}</strong>・符合 <strong className="text-amber-900">{snapshot.newlyEntitledQuantity} 張</strong>・{snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}</p>)}
                   {searchedOrder.notes && <p className="text-slate-700">訂單備註：<strong className="text-slate-900 whitespace-pre-wrap">{searchedOrder.notes}</strong></p>}
                 </section>
               </div>

@@ -170,6 +170,15 @@ const getOriginalOrderAmount = (order: Order): number => Math.max(
   (order.subtotal ?? order.totalAmount + (order.walletCreditApplied || 0)) + (order.shippingFee || 0),
 );
 
+const getAdminBonusCardChoiceLabel = (order: Order) =>
+  formatBonusCardChoice(getBonusCardChoice(order))
+    .replace('（一般分配）', '')
+    .replace(/^排志願序｜/, '')
+    .replace(/｜志願：/g, '，志願：');
+
+const getAdminBonusCardSummary = (order: Order) =>
+  `官方特典／滿額卡：${order.bonusCardEntitledQuantity !== undefined ? `累計應得 ${order.bonusCardEntitledQuantity} 張，` : ''}${getAdminBonusCardChoiceLabel(order)}`;
+
 const R2_IMAGE_MIGRATION_STORAGE_KEY = 'twice-r2-existing-image-migration-v1';
 
 const normalizeOrderItemTitle = (title: string) =>
@@ -4114,11 +4123,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               )}
                               {!order.bonusCardPreference && !order.bonusCardMode && order.pobPreference && campaignGroups.length === 1 && (
                                 <div className={`text-[11px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded mt-1 border border-amber-200 ${isDetailsExpanded || group.items.length <= 2 ? 'whitespace-normal break-words' : 'line-clamp-1'}`}>
-                                  官方特典／滿額卡：{cleanPobDisplay(order.pobPreference)}
+                                  {getAdminBonusCardSummary(order)}
                                 </div>
                               )}
-                              {order.bonusCardGroupChoices && campaignGroups.length === 1 && (Object.entries(order.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">官方特典／滿額卡{choice.groupName ? `・${choice.groupName}` : ''}：應得 {choice.entitledQuantity} 張・{choice.mode === 'preference' ? '' : choice.mode === 'all_members' ? '全成員（全本命）・' : '不代拆（可排志願）・'}{choice.memberOrder?.length ? `志願：${choice.memberOrder.join(' ＞ ')}` : ''}{choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}{choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}{choice.notes ? `・備註：${choice.notes}` : ''}</div>)}
-                              {!order.bonusCardGroupChoices && (order.bonusCardPreference || order.bonusCardMode) && campaignGroups.length === 1 && <div className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">官方特典／滿額卡：{order.bonusCardEntitledQuantity !== undefined ? `累計應得 ${order.bonusCardEntitledQuantity} 張・` : ''}{order.bonusCardMode === 'preference' ? formatBonusCardChoice(getBonusCardChoice(order)).replace('排志願序（一般分配）', '').replace(/^｜/, '') : formatBonusCardChoice(getBonusCardChoice(order))}</div>}
+                              {order.bonusCardGroupChoices && campaignGroups.length === 1 && (Object.entries(order.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">官方特典／滿額卡{choice.groupName ? `・${choice.groupName}` : ''}：應得 {choice.entitledQuantity} 張{choice.mode === 'all_members' ? '・全成員（全本命）' : choice.mode === 'sealed' ? '・不代拆（可排志願）' : ''}{choice.memberOrder?.length ? `，志願：${choice.memberOrder.join(' ＞ ')}` : ''}{choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}{choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}{choice.notes ? `・備註：${choice.notes}` : ''}</div>)}
+                              {order.bonusCardGroupEntitlementSnapshots && Object.entries(order.bonusCardGroupEntitlementSnapshots).filter(([groupId]) => !order.bonusCardGroupChoices?.[groupId]).map(([groupId, snapshot]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">官方特典／滿額卡{snapshot.groupName ? `・${snapshot.groupName}` : ''}：應得 {snapshot.newlyEntitledQuantity} 張・{snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}</div>)}
+                              {!order.bonusCardGroupChoices && (order.bonusCardPreference || order.bonusCardMode) && campaignGroups.length === 1 && <div className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">{getAdminBonusCardSummary(order)}</div>}
                               {order.notes && groupIndex === 0 && (
                                 <div className={`text-[10px] text-slate-400 italic mt-0.5 ${isDetailsExpanded || group.items.length <= 2 ? 'whitespace-normal break-words' : 'line-clamp-1'}`}>
                                   備註: {order.notes}
@@ -4616,7 +4626,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <p className="text-sm font-bold text-slate-800 truncate">{batch.title}</p>
                         <p className="text-xs text-slate-600 mt-0.5">{batch.batchCode}・{batch.artist}・{batch.campaign || '未設定主題'}・{batch.lastUpdated}</p>
                       </div>
-                      <div className="flex shrink-0 items-center justify-end gap-2 sm:ml-auto">
+                      <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:ml-auto sm:w-auto">
                         <button type="button" disabled={!isAdmin} onClick={() => onMarkBatchShippingComplete(batch.id, false)} className="px-3 py-2 rounded-xl border border-emerald-300 bg-white text-emerald-800 text-xs font-semibold hover:bg-emerald-100 disabled:opacity-50">移回進行中</button>
                         <button type="button" disabled={!isAdmin || !onDeleteBatch} onClick={() => onDeleteBatch?.(batch.id)} className="px-3 py-2 rounded-xl border border-rose-200 bg-white text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50">刪除紀錄</button>
                       </div>
@@ -4980,8 +4990,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             )}
 
-            {editingOrder.bonusCardGroupChoices && <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"><strong>官方特典／滿額卡：</strong>{(Object.entries(editingOrder.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId}>{choice.groupName || '特典組'}・應得 {choice.entitledQuantity} 張・{choice.mode === 'preference' ? '' : choice.mode === 'all_members' ? '全成員・' : '不代拆・'}{choice.memberOrder?.join(' ＞ ') || ''}{choice.receivedMembers?.length ? `・實際配卡 ${choice.receivedMembers.join(' ＞ ')}` : ''}{choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}</div>)}</div>}
-            {!editingOrder.bonusCardGroupChoices && (editingOrder.bonusCardPreference || editingOrder.bonusCardMode || editingOrder.pobPreference) && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"><strong>官方特典／滿額卡：</strong>{editingOrder.bonusCardEntitledQuantity !== undefined ? `累計應得 ${editingOrder.bonusCardEntitledQuantity} 張・` : ''}{editingOrder.bonusCardPreference || (editingOrder.bonusCardMode ? formatBonusCardChoice(getBonusCardChoice(editingOrder)) : cleanPobDisplay(editingOrder.pobPreference))}</div>}
+            {editingOrder.bonusCardGroupChoices && <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"><strong>官方特典／滿額卡：</strong>{(Object.entries(editingOrder.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId}>{choice.groupName || '特典組'}・應得 {choice.entitledQuantity} 張{choice.mode === 'all_members' ? '・全成員' : choice.mode === 'sealed' ? '・不代拆（可排志願）' : ''}{choice.memberOrder?.length ? `，志願：${choice.memberOrder.join(' ＞ ')}` : ''}{choice.receivedMembers?.length ? `・實際配卡 ${choice.receivedMembers.join(' ＞ ')}` : ''}{choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}</div>)}</div>}
+            {!editingOrder.bonusCardGroupChoices && (editingOrder.bonusCardPreference || editingOrder.bonusCardMode || editingOrder.pobPreference) && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"><strong>{getAdminBonusCardSummary(editingOrder)}</strong></div>}
 
             <section className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
               <h4 className="text-[11px] font-bold text-slate-700">訂單商品明細</h4>
