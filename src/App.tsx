@@ -75,7 +75,6 @@ import { appendBonusEntitlementReversal } from './utils/bonusEntitlements';
 
 const cleanBatchTopicName = (value: string) => value.trim().replace(/\s*(?:（免二補）|\(免二補\))\s*$/i, '').trim();
 const normalizeBatchTopicName = (value: string) => cleanBatchTopicName(value).toLowerCase();
-const cleanBatchTitle = (value: string) => value.trim().replace(/\s*(?:（免二補）|\(免二補\))(?=\s*(?:主題物流)?$)/i, '').trim();
 const getBatchTopicKey = (artist: string, campaign: string) => `${artist.trim().toLowerCase()}::${normalizeBatchTopicName(campaign)}`;
 type SavedBonusAllocationBuyer = NonNullable<NonNullable<BonusCardGroup['allocation']>['buyers'][string]>;
 const getOrderVariantInventoryKey = (artist: string, campaign: string, productId: string, selectedMember?: string) =>
@@ -267,7 +266,7 @@ const keepRelevantBatchRecords = (existing: ShippingBatch[], _products: Product[
       mostRecentByTopic.set(key, {
         ...batch,
         campaign,
-        title: cleanBatchTitle(batch.title),
+        title: campaign,
       });
     }
   });
@@ -563,7 +562,7 @@ export default function App() {
         return {
           id: `topic-${encodeURIComponent(key)}`,
           batchCode: `TOPIC-${slug}`,
-          title: `${topic.artist}・${topic.campaign} 主題物流`,
+          title: cleanBatchTopicName(topic.campaign),
           artist: topic.artist,
           campaign: topic.campaign,
           statusText: statusCode === 'order_created' ? '目前開放跟團，等待團務物流更新' : '已依現有訂單物流進度同步',
@@ -1555,7 +1554,7 @@ export default function App() {
           return {
             ...batch,
             campaign: cleanBatchTopicName(newCampaign),
-            title: `${batch.artist}・${cleanBatchTopicName(newCampaign)} 主題物流`,
+            title: cleanBatchTopicName(newCampaign),
           };
         }), products, orders));
       }
