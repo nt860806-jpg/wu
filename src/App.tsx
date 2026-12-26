@@ -1294,6 +1294,10 @@ export default function App() {
             return { ...item, shipmentProgress: item.shipmentProgress.filter(progress => !isTargetCampaign(progress.artist, progress.campaign)) };
           }),
           officialOrderBatchEntries: (order.officialOrderBatchEntries || []).filter(entry => !isTargetCampaign(entry.artist, entry.campaign)),
+          archivedOfficialOrderBatchEntries: [
+            ...(order.archivedOfficialOrderBatchEntries || []),
+            ...(order.officialOrderBatchEntries || []).filter(entry => isTargetCampaign(entry.artist, entry.campaign)),
+          ],
         };
       }
       if (targetBatch.campaign) {

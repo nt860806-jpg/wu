@@ -1995,7 +1995,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     });
     updatedOrders.forEach((order, orderId) => onUpdateOrderDetails(orderId, { items: order.items, officialOrderBatchEntries: order.officialOrderBatchEntries }));
   };
-  const exportOfficialOrderHistoryBackup = async (artist: string, campaign: string) => {
+  const exportOfficialOrderHistoryBackup = async (artist: string, campaign: string): Promise<boolean> => {
     const orderRows: { id: string; data: Order; cancellation_status: Order['cancellationStatus'] }[] = [];
     for (let from = 0; ; from += 500) {
       const { data, error } = await supabase.from('orders')
@@ -2004,7 +2004,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         .range(from, from + 499);
       if (error) {
         window.alert(`讀取訂單失敗，沒有匯出檔案：${error.message}`);
-        return;
+        return false;
       }
       const page = (data || []) as { id: string; data: Order; cancellation_status: Order['cancellationStatus'] }[];
       orderRows.push(...page);
@@ -2030,7 +2030,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         row.quantity += Math.max(0, item.quantity || 0);
         merged.set(key, row);
       });
-      (order.officialOrderBatchEntries || []).forEach(entry => {
+      [...(order.officialOrderBatchEntries || []), ...(order.archivedOfficialOrderBatchEntries || [])].forEach(entry => {
         if (normalizedKey(entry.artist) !== targetArtist || normalizedKey(entry.campaign) !== targetCampaign) return;
         entry.items.forEach(item => {
           const member = getOfficialOrderVariantLabel(item.selectedMember);
@@ -2048,7 +2048,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const rows = Array.from(merged.values()).sort((left, right) => left.title.localeCompare(right.title, 'zh-Hant') || left.selectedMember.localeCompare(right.selectedMember, 'zh-Hant'));
     if (rows.length === 0) {
       window.alert('此檔期找不到買家訂單或多下單紀錄，未匯出空白檔案。');
-      return;
+      return false;
     }
     const csv = '\uFEFF' + [['品項名稱', '規格/成員', '買家總訂購數', '賣家多訂數'], ...rows.map(row => [
       row.title, row.selectedMember, row.quantity, Math.max(0, row.extraQuantity),
@@ -2061,6 +2061,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     link.click();
     document.body.removeChild(link);
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
   };
   const reduceOfficialOrderBatchQuantity = (entry: OfficialOrderBatchEntry, item: OfficialOrderBatchEntry['items'][number], draftKey: string) => {
     if (!isAdmin || !onUpdateOrderDetails) return;
@@ -2554,7 +2555,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   };
 
   // Batch Logistics Controller sync handler (Requirement 1: 僅管理員可推進狀態)
-  const handleBatchControllerChange = (batchId: string, newStatus: OrderStatus) => {
+  const handleBatchControllerChange = async (batchId: string, newStatus: OrderStatus) => {
     if (!isAdmin) {
       alert('⚠️ 權限不足：推進各團批次物流狀態僅限管理員具備權限！');
       return;
@@ -2562,7 +2563,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     if (onUpdateBatchStatus) {
       if (newStatus === 'shipment_completed') {
         const batch = batches.find(candidate => candidate.id === batchId);
-        if (batch?.campaign && batch.artist !== 'ALL') exportOfficialOrderHistoryBackup(batch.artist, batch.campaign);
+        if (batch?.campaign && batch.artist !== 'ALL' && !(await exportOfficialOrderHistoryBackup(batch.artist, batch.campaign))) return;
       }
       onUpdateBatchStatus(batchId, newStatus);
     } else {
