@@ -4081,7 +4081,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       </div>
                                       {itemProduct?.is_random_item && <div className="w-full rounded-md border border-violet-200 bg-violet-50 px-2 py-1 text-[10px] font-semibold text-violet-800 break-words">{getRandomItemPreferenceLabel(item, itemProduct)}</div>}
                                       <div className="flex w-full flex-wrap items-center justify-start gap-1">
-                                        {isAdmin && onUpdateOrderDetails && itemIndex >= 0 && (item.shipmentProgress || []).filter(entry => ['taiwan_sorting_completed', 'domestic_shipping', 'shipment_completed'].includes(entry.statusCode)).map(entry => <label key={entry.shipmentId} className="flex items-center gap-1 rounded-md bg-emerald-50 px-1 py-0.5 text-[9px] font-semibold text-emerald-800">
+                                        {isAdmin && onUpdateOrderDetails && itemIndex >= 0 && (item.shipmentProgress || []).filter(entry => ['taiwan_customs_sorting', 'taiwan_sorting_completed', 'domestic_shipping', 'shipment_completed'].includes(entry.statusCode)).map(entry => <label key={entry.shipmentId} className="flex items-center gap-1 rounded-md bg-emerald-50 px-1 py-0.5 text-[9px] font-semibold text-emerald-800">
                                           <span className="whitespace-nowrap">到貨 {entry.quantity} 件</span>
                                           <select
                                             aria-label={`${order.id} ${item.title} 到貨批次 ${entry.quantity} 件配送狀態`}
@@ -4089,6 +4089,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                             onChange={event => handleUpdateOrderItemShipmentStatus(order, item, entry.shipmentId, event.target.value as OrderStatus)}
                                             className="max-w-[94px] rounded border border-emerald-200 bg-white px-1 py-1 text-[9px] font-bold text-emerald-800"
                                           >
+                                            <option value="taiwan_customs_sorting">7. 抵台品檢理貨</option>
                                             <option value="taiwan_sorting_completed">8. 理貨完畢</option>
                                             <option value="domestic_shipping">9. 配送中</option>
                                             <option value="shipment_completed">10. 出貨完畢</option>
