@@ -46,7 +46,7 @@ import { deleteImageFromR2, prepareImageThumbnail, prepareImageUpload, uploadIma
 import { getTaipeiDate, isProductAvailable, supabase } from '../lib/supabase';
 import { canManageArtistGroups, useArtistGroups } from '../hooks/useArtistGroups';
 import { getProductListingKey, getProductThumbnailUrl } from '../utils/productImages';
-import { formatBonusCardChoice, getBonusCardChoice } from '../utils/bonusCards';
+import { getBonusCardChoice } from '../utils/bonusCards';
 import { formatTaipeiDateTime } from '../utils/dateUtils';
 import { SmartAllocationPanel } from '../components/SmartAllocationPanel';
 
@@ -170,20 +170,19 @@ const getOriginalOrderAmount = (order: Order): number => Math.max(
   (order.subtotal ?? order.totalAmount + (order.walletCreditApplied || 0)) + (order.shippingFee || 0),
 );
 
-const getAdminBonusCardChoiceLabel = (order: Order) =>
-  formatBonusCardChoice(getBonusCardChoice(order))
-    .replace('（一般分配）', '')
-    .replace(/^排志願序｜/, '')
-    .replace(/｜志願：/g, '，志願：');
+const getAdminBonusCardChoiceLabel = (order: Order) => {
+  const choice = getBonusCardChoice(order);
+  return `志願：${choice.memberOrder.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}${choice.mode === 'all_members' ? '・全成員（全本命）' : choice.mode === 'sealed' ? '・不代拆（可排志願）' : ''}${choice.notes ? `・備註：${choice.notes}` : ''}`;
+};
 
 const getAdminBonusCardSummary = (order: Order) =>
-  `官方特典／滿額卡：${order.bonusCardEntitledQuantity !== undefined ? `累計應得 ${order.bonusCardEntitledQuantity} 張，` : ''}${getAdminBonusCardChoiceLabel(order)}`;
+  `官方特典／滿額卡：累計應得 ${order.bonusCardEntitledQuantity ?? 0} 張，${getAdminBonusCardChoiceLabel(order)}`;
 
 const getAdminBonusCardGroupChoiceSummary = (choice: NonNullable<Order['bonusCardGroupChoices']>[string]) =>
-  `官方特典／滿額卡${choice.groupName ? `・${choice.groupName}` : ''}：累計應得 ${choice.entitledQuantity} 張${choice.mode === 'all_members' ? '，全成員（全本命）' : choice.mode === 'sealed' ? '，不代拆（可排志願）' : ''}${choice.memberOrder?.length ? `，志願：${choice.memberOrder.join(' ＞ ')}` : ''}${choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}${choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}${choice.notes ? `・備註：${choice.notes}` : ''}`;
+  `官方特典／滿額卡：累計應得 ${choice.entitledQuantity} 張，志願：${choice.memberOrder?.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}${choice.mode === 'all_members' ? '・全成員（全本命）' : choice.mode === 'sealed' ? '・不代拆（可排志願）' : ''}${choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}${choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}${choice.notes ? `・備註：${choice.notes}` : ''}`;
 
 const getAdminBonusCardGroupSnapshotSummary = (snapshot: NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]) =>
-  `官方特典／滿額卡${snapshot.groupName ? `・${snapshot.groupName}` : ''}：累計應得 ${snapshot.newlyEntitledQuantity} 張，${snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}`;
+  `官方特典／滿額卡：累計應得 ${snapshot.newlyEntitledQuantity} 張，志願：尚未填寫・${snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}`;
 
 const R2_IMAGE_MIGRATION_STORAGE_KEY = 'twice-r2-existing-image-migration-v1';
 

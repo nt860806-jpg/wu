@@ -892,7 +892,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <span className="text-slate-500">社群暱稱：</span>
                   <strong className="text-rose-600">{createdOrders[0].socialNickname}</strong>
                 </div>
-                {createdOrders.some(order => order.bonusCardPreference) && <div className="space-y-1 border-t border-slate-200 pt-2"><p className="font-bold text-amber-900">各團務官方特典／滿額小卡</p>{createdOrders.filter(order => order.bonusCardPreference).map(order => <div key={order.id} className="rounded-lg bg-amber-50 p-2 text-[11px]"><p className="font-semibold text-slate-800">{order.items[0]?.artist}・{order.campaign}：累計應得 {order.bonusCardEntitledQuantity || 0} 張</p><p className="mt-0.5 break-words text-slate-700">{order.bonusCardPreference}</p></div>)}</div>}
+                {createdOrders.some(order => order.bonusCardPreference) && <div className="space-y-1 border-t border-slate-200 pt-2"><p className="font-bold text-amber-900">各團務官方特典／滿額小卡</p>{createdOrders.filter(order => order.bonusCardPreference).map(order => <div key={order.id} className="rounded-lg bg-amber-50 p-2 text-[11px]"><p className="font-semibold text-slate-800">{order.items[0]?.artist}・{order.campaign}</p><p className="font-semibold text-slate-800">官方特典／滿額卡：累計應得 {order.bonusCardEntitledQuantity || 0} 張，志願：{order.bonusCardMemberOrder?.length ? order.bonusCardMemberOrder.join(' ＞ ') : '尚未填寫'}</p></div>)}</div>}
                 <div className="flex justify-between items-center pt-2 border-t border-slate-200">
                   <span className="text-slate-500">全額付款金額：</span>
                   <strong className="text-slate-900 font-mono text-sm">NT$ {createdOrders.reduce((sum, order) => sum + order.totalAmount, 0).toLocaleString()}</strong>
