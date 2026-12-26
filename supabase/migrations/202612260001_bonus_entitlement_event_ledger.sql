@@ -79,8 +79,8 @@ declare
 begin
   select count(*) into v_orders_before from public.orders;
   select
-    coalesce((select sum(jsonb_object_length(case when jsonb_typeof(order_row.data -> 'bonusCardGroupEntitlementSnapshots') = 'object'
-      then order_row.data -> 'bonusCardGroupEntitlementSnapshots' else '{}'::jsonb end)) from public.orders order_row), 0)
+    coalesce((select sum((select count(*) from jsonb_object_keys(case when jsonb_typeof(order_row.data -> 'bonusCardGroupEntitlementSnapshots') = 'object'
+      then order_row.data -> 'bonusCardGroupEntitlementSnapshots' else '{}'::jsonb end))) from public.orders order_row), 0)
     + coalesce((select sum(jsonb_array_length(case when jsonb_typeof(order_row.data -> 'bonusCardGroupEntitlementReversals') = 'array'
       then order_row.data -> 'bonusCardGroupEntitlementReversals' else '[]'::jsonb end)) from public.orders order_row), 0)
   into v_source_events;
