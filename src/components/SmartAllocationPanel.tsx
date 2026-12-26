@@ -165,32 +165,6 @@ export const SmartAllocationPanel: React.FC<SmartAllocationPanelProps> = ({ prod
       // the campaign totals and packing records.
       .filter(buyer => (buyer.entitledQuota || 0) > 0).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }, [bonusProduct, orders, artist, campaign]);
-  const packingRows = useMemo(() => {
-    const grouped = new Map<string, { key: string; name: string; details: string[]; sealed: number; bonusCards: string[] }>();
-    allocationOrders.forEach(order => {
-      const items = order.items.filter(item => item.artist === artist && item.campaign === campaign);
-      if (!items.length) return;
-      const key = buyerIdentity(order);
-      const row = grouped.get(key) || { key, name: order.socialNickname || order.customerName, details: [], sealed: 0, bonusCards: [] };
-      items.forEach(item => {
-        const randomProduct = randomProducts.find(product => product.id === item.productId);
-        const variant = item.selectedMember ? `（${item.selectedMember}）` : '';
-        if (randomProduct && item.randomOpenChoice === 'sealed') {
-          row.sealed += item.quantity;
-          row.details.push(`${item.title}${variant}：原封 ${item.quantity} 件`);
-        } else if (randomProduct && item.randomOpenChoice === 'open') {
-          row.details.push(`${item.title}${variant}：代拆配得 ${item.randomAssignedMembers?.join('、') || '待分配'}${item.randomUnassignedQuantity ? `，尚缺 ${item.randomUnassignedQuantity}` : ''}`);
-        } else {
-          row.details.push(`${item.title}${variant} × ${item.quantity}`);
-        }
-      });
-      (Object.values(order.bonusCardGroupChoices || {}) as NonNullable<Order['bonusCardGroupChoices']>[string][]).forEach(choice => row.bonusCards.push(...(choice.receivedMembers || [])));
-      grouped.set(key, row);
-    });
-    const bonusAllocation = bonusProduct?.bonusCardAllocation?.buyers || {};
-    grouped.forEach(row => { if (!row.bonusCards.length) row.bonusCards = bonusAllocation[row.key]?.received || []; });
-    return Array.from(grouped.values()).sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'));
-  }, [allocationOrders, artist, campaign, randomProducts, bonusProduct]);
   const getInventoryValue = (product: Product, member: string) => inventoryDrafts[product.id]?.[member] ?? String(product.bonusCardInventory?.[member] ?? product.randomMemberInventory?.[member] ?? '');
   const setInventory = (productId: string, member: string, value: string) => setInventoryDrafts(current => ({ ...current, [productId]: { ...(current[productId] || {}), [member]: value } }));
   const readInventory = (product: Product, members: string[]) => {
@@ -324,7 +298,6 @@ export const SmartAllocationPanel: React.FC<SmartAllocationPanelProps> = ({ prod
   return <section className="space-y-4 rounded-2xl border border-violet-200 bg-white p-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="flex items-center gap-2 text-sm font-bold text-slate-900"><Sparkles className="h-4 w-4 text-violet-600" />特典滿額卡＆隨機商品智慧分配</h3><p className="mt-1 text-[11px] text-slate-500">滿額卡資格依已付款訂單累計；隨機商品依未取消訂單分配。資料保存在商品及訂單 JSON 資料中。</p></div><button type="button" onClick={exportCsv} className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-800"><Download className="h-3.5 w-3.5" />匯出 CSV</button></div>
     {bonusGroupProduct && bonusGroups.map(group => <BonusGroupAllocation key={group.id} product={bonusGroupProduct} group={group} legacy={group.id.startsWith('legacy-')} orders={orders} artist={artist} campaign={campaign} isAdmin={isAdmin} onUpdateProduct={onUpdateProduct} onUpdateOrderDetails={onUpdateOrderDetails} />)}
-    {packingRows.length > 0 && <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3"><h4 className="text-xs font-bold text-slate-900">買家打包出貨總表</h4><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{packingRows.map(row => <div key={row.key} className="rounded-lg border border-slate-200 bg-white p-2 text-[10px] text-slate-700"><strong className="text-slate-900">{row.name}</strong><ul className="mt-1 space-y-0.5">{row.details.map((detail, index) => <li key={`${row.key}-${index}`} className="break-words">・{detail}</li>)}</ul>{row.sealed > 0 && <p className="mt-1 font-semibold text-slate-600">不代拆保留：{row.sealed} 件</p>}{row.bonusCards.length > 0 && <p className="mt-1 break-words font-semibold text-amber-800">滿額贈卡：{row.bonusCards.join('、')}</p>}</div>)}</div></div>}
     {randomProducts.map(product => {
       const members = product.memberOptions || [];
       const matching = allocationOrders.flatMap(order => order.items.filter(item => item.productId === product.id && item.artist === artist && item.campaign === campaign));
