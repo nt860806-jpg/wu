@@ -1200,14 +1200,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   });
   const visibleProductGroups = Array.from(visibleProductGroupMap.values());
   const isBatchShippingComplete = (batch: ShippingBatch) => batch.statusCode === 'shipment_completed' || Boolean(batch.isShippingComplete);
+  const normalizeBatchCampaign = (campaign?: string) => (campaign || '')
+    .trim()
+    .replace(/\s*(?:（免二補）|\(免二補\))\s*$/i, '')
+    .trim()
+    .toLowerCase();
   // A shared ALL batch already covers artist-specific batches for the same campaign.
   // Prefer the latest record for duplicate exact topic batches to avoid double counting.
   const currentTopicBatches = batches.filter((batch, index, allBatches) => {
-    const campaign = (batch.campaign || '').trim().toLowerCase();
+    const campaign = normalizeBatchCampaign(batch.campaign);
     const artist = batch.artist.trim().toLowerCase();
     if (!campaign) return true;
     const sameTopic = allBatches.map((other, otherIndex) => ({ other, otherIndex })).filter(({ other }) =>
-      other.artist.trim().toLowerCase() === artist && (other.campaign || '').trim().toLowerCase() === campaign
+      other.artist.trim().toLowerCase() === artist && normalizeBatchCampaign(other.campaign) === campaign
     );
     const latest = sameTopic.reduce((best, current) => {
       const bestTime = Date.parse(best.other.lastUpdated) || 0;
@@ -1225,7 +1230,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   products.forEach(product => {
     if (selectedArtist !== 'all' && product.artist.toLowerCase() !== selectedArtist.toLowerCase()) return;
     const campaign = product.campaign?.trim();
-    const matchingBatch = currentTopicBatches.find(batch => batch.campaign?.toLowerCase() === campaign?.toLowerCase() && batch.artist.toLowerCase() === product.artist.toLowerCase());
+    const matchingBatch = currentTopicBatches.find(batch => normalizeBatchCampaign(batch.campaign) === normalizeBatchCampaign(campaign) && batch.artist.toLowerCase() === product.artist.toLowerCase());
     if (matchingBatch && isBatchShippingComplete(matchingBatch)) return;
     if (campaign && !campaignMap.has(campaign.toLowerCase())) campaignMap.set(campaign.toLowerCase(), campaign);
   });
@@ -1233,7 +1238,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     groupOrderItemsByCampaign(order.items || [], order.campaign).forEach(group => {
       if (selectedArtist !== 'all' && group.artist.toLowerCase() !== selectedArtist.toLowerCase()) return;
       const campaign = group.campaign?.trim();
-      const matchingBatch = currentTopicBatches.find(batch => batch.campaign?.toLowerCase() === campaign?.toLowerCase() && batch.artist.toLowerCase() === group.artist.toLowerCase());
+      const matchingBatch = currentTopicBatches.find(batch => normalizeBatchCampaign(batch.campaign) === normalizeBatchCampaign(campaign) && batch.artist.toLowerCase() === group.artist.toLowerCase());
       if (matchingBatch && isBatchShippingComplete(matchingBatch)) return;
       if (campaign && !campaignMap.has(campaign.toLowerCase())) campaignMap.set(campaign.toLowerCase(), campaign);
     });
@@ -4669,7 +4674,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <div key={batch.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-slate-800 truncate">{batch.title}</p>
-                        <p className="text-xs text-slate-600 mt-0.5">{batch.batchCode}・{batch.artist}・{batch.campaign || '未設定主題'}・{batch.lastUpdated}</p>
+                        <p className="text-xs text-slate-600 mt-0.5">{batch.artist}・{batch.campaign || '未設定主題'}・{batch.lastUpdated}</p>
                       </div>
                       <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:ml-auto sm:w-auto">
                         <button type="button" disabled={!isAdmin} onClick={() => onMarkBatchShippingComplete(batch.id, false)} className="px-3 py-2 rounded-xl border border-emerald-300 bg-white text-emerald-800 text-xs font-semibold hover:bg-emerald-100 disabled:opacity-50">移回進行中</button>
@@ -4686,9 +4691,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
               {activeControllerBatches.map(batch => {
+                const batchCampaignKey = normalizeBatchCampaign(batch.campaign);
+                const matchesBatchArtist = (artist?: string) => batch.artist === 'ALL' || (artist || '').trim().toLowerCase() === batch.artist.toLowerCase();
                 const batchOrdersCount = orders.filter(order => order.orderStatus !== 'cancelled' && (
-                  order.items.some(item => item.campaign === batch.campaign && (batch.artist === 'ALL' || item.artist === batch.artist))
-                  || (order.campaign === batch.campaign && (batch.artist === 'ALL' || order.items.some(item => item.artist === batch.artist)))
+                  order.items.some(item => normalizeBatchCampaign(item.campaign) === batchCampaignKey && matchesBatchArtist(item.artist))
+                  || (normalizeBatchCampaign(order.campaign) === batchCampaignKey && order.items.some(item => matchesBatchArtist(item.artist)))
                 )).length;
                 const matchedStep = ORDER_STATUS_FLOW_STEPS.find(s => s.status === batch.statusCode) || ORDER_STATUS_FLOW_STEPS[0];
                 const batchStatusFlow: OrderStatus[] = ['order_created', 'payment_verifying', 'ordered', 'shipped_kr', 'warehouse', 'flight_transit', 'taiwan_customs_sorting', 'taiwan_sorting_completed', 'domestic_shipping', 'shipment_completed'];
@@ -4702,9 +4709,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     {/* Header */}
                     <div className="flex justify-between items-start">
                       <div>
-                        <span className="text-xs font-mono font-bold text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200">
-                          {batch.batchCode}
-                        </span>
                         <div className="flex items-center gap-1 mt-1">
                           <span className="text-[10px] font-mono bg-rose-100 text-rose-700 px-1.5 py-0.2 rounded font-bold">
                             {batch.artist}
@@ -4772,6 +4776,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         已與本團 <strong>{batchOrdersCount}</strong> 筆跟團訂單即時連動同步
                       </span>
                     </div>
+                    {batchOrdersCount === 0 && (
+                      <button
+                        type="button"
+                        disabled={!isAdmin || !onDeleteBatch}
+                        onClick={() => onDeleteBatch?.(batch.id)}
+                        className="w-full py-2 rounded-xl border border-rose-200 bg-white text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        刪除紀錄
+                      </button>
+                    )}
                   </div>
                 );
               })}

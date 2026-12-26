@@ -73,7 +73,9 @@ import { getTopSellingProductIds } from './utils/productPopularity';
 import { sortProductListingItems } from './utils/productImages';
 import { appendBonusEntitlementReversal } from './utils/bonusEntitlements';
 
-const getBatchTopicKey = (artist: string, campaign: string) => `${artist.trim().toLowerCase()}::${campaign.trim().toLowerCase()}`;
+const cleanBatchTopicName = (value: string) => value.trim().replace(/\s*(?:（免二補）|\(免二補\))\s*$/i, '').trim();
+const normalizeBatchTopicName = (value: string) => cleanBatchTopicName(value).toLowerCase();
+const getBatchTopicKey = (artist: string, campaign: string) => `${artist.trim().toLowerCase()}::${normalizeBatchTopicName(campaign)}`;
 type SavedBonusAllocationBuyer = NonNullable<NonNullable<BonusCardGroup['allocation']>['buyers'][string]>;
 const getOrderVariantInventoryKey = (artist: string, campaign: string, productId: string, selectedMember?: string) =>
   JSON.stringify([artist, campaign, productId, selectedMember?.trim() || '通版']);
@@ -254,14 +256,38 @@ const sortProductsByCreationOrder = (items: Product[]) =>
   [...items].sort((a, b) => productCreationOrder.compare(a.id, b.id));
 
 const keepRelevantBatchRecords = (existing: ShippingBatch[], _products: Product[], _orders: Order[]) => {
+  const canonicalCampaignByTopic = new Map<string, string>();
+  const addCanonicalCampaign = (artist: string, campaign: string, prefer = false) => {
+    const name = campaign.trim();
+    if (!name) return;
+    const key = getBatchTopicKey(artist, name);
+    const previous = canonicalCampaignByTopic.get(key);
+    const hasNoSecondPaymentSuffix = /(?:（免二補）|\(免二補\))\s*$/i.test(name);
+    const previousHasNoSecondPaymentSuffix = previous ? /(?:（免二補）|\(免二補\))\s*$/i.test(previous) : false;
+    if (!previous || (prefer && hasNoSecondPaymentSuffix && !previousHasNoSecondPaymentSuffix) || (!prefer && !canonicalCampaignByTopic.has(key))) {
+      canonicalCampaignByTopic.set(key, name);
+    }
+  };
+  // Current product group names are authoritative. Orders provide a fallback
+  // for historical topics whose products have already been removed.
+  _products.forEach(product => addCanonicalCampaign(product.artist, product.campaign, true));
+  _orders.forEach(order => groupOrderItemsByCampaign(order.items || [], order.campaign).forEach(group =>
+    addCanonicalCampaign(group.artist, group.campaign)
+  ));
+
   const mostRecentByTopic = new Map<string, ShippingBatch>();
   existing.forEach(batch => {
-    const campaign = batch.campaign?.trim();
-    if (!campaign) return;
-    const key = getBatchTopicKey(batch.artist, campaign);
+    const storedCampaign = (batch.campaign || '').trim();
+    if (!storedCampaign) return;
+    const key = getBatchTopicKey(batch.artist, storedCampaign);
+    const campaign = canonicalCampaignByTopic.get(key) || storedCampaign;
     const previous = mostRecentByTopic.get(key);
     if (!previous || (Date.parse(batch.lastUpdated) || 0) >= (Date.parse(previous.lastUpdated) || 0)) {
-      mostRecentByTopic.set(key, batch);
+      mostRecentByTopic.set(key, {
+        ...batch,
+        campaign,
+        title: campaign,
+      });
     }
   });
   return [...mostRecentByTopic.values()];
@@ -294,6 +320,7 @@ export default function App() {
   const batchSyncReady = useRef(false);
   const lastSharedBatchSignature = useRef('');
   const pendingDeletedBatchIds = useRef(new Set<string>());
+  const pendingDeletedBatchTopicKeys = useRef(new Set<string>());
 
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
     const saved = localStorage.getItem('jyp_select_cart');
@@ -525,7 +552,7 @@ export default function App() {
       const relevantBatches = keepRelevantBatchRecords(existing, products, orders);
       const missingTopics = Array.from(orderedTopics.entries()).filter(([, topic]) =>
         !relevantBatches.some(batch => {
-          const sameCampaign = (batch.campaign || '').trim().toLowerCase() === topic.campaign.trim().toLowerCase();
+          const sameCampaign = normalizeBatchTopicName(batch.campaign || '') === normalizeBatchTopicName(topic.campaign);
           return sameCampaign && batch.artist.trim().toLowerCase() === topic.artist.toLowerCase();
         })
       );
@@ -555,7 +582,7 @@ export default function App() {
         return {
           id: `topic-${encodeURIComponent(key)}`,
           batchCode: `TOPIC-${slug}`,
-          title: `${topic.artist}・${topic.campaign} 主題物流`,
+          title: topic.campaign.trim(),
           artist: topic.artist,
           campaign: topic.campaign,
           statusText: statusCode === 'order_created' ? '目前開放跟團，等待團務物流更新' : '已依現有訂單物流進度同步',
@@ -630,10 +657,12 @@ export default function App() {
       const { data, error } = await supabase.from('shipping_batches').select('data').eq('id', 'global').maybeSingle();
       if (!active || error) return;
       const deletedIds = pendingDeletedBatchIds.current;
+      const deletedTopicKeys = pendingDeletedBatchTopicKeys.current;
+      const isPendingDeleted = (batch: ShippingBatch) => deletedIds.has(batch.id) || deletedTopicKeys.has(getBatchTopicKey(batch.artist, batch.campaign));
       const remoteBatches = Array.isArray(data?.data) ? data.data as ShippingBatch[] : [];
-      const localBatches = batches.filter(batch => !deletedIds.has(batch.id));
+      const localBatches = batches.filter(batch => !isPendingDeleted(batch));
       const merged = keepRelevantBatchRecords(
-        [...remoteBatches.filter(batch => !deletedIds.has(batch.id)), ...localBatches],
+        [...remoteBatches.filter(batch => !isPendingDeleted(batch)), ...localBatches],
         sharedProductsRef.current,
         sharedOrdersRef.current,
       );
@@ -645,12 +674,14 @@ export default function App() {
       if (mergedSignature === JSON.stringify(remoteBatches)) {
         lastSharedBatchSignature.current = mergedSignature;
         deletedIds.clear();
+        deletedTopicKeys.clear();
         return;
       }
       const { error: saveError } = await supabase.from('shipping_batches').upsert({ id: 'global', data: merged, updated_at: new Date().toISOString() });
       if (!active || saveError) return;
       lastSharedBatchSignature.current = mergedSignature;
       deletedIds.clear();
+      deletedTopicKeys.clear();
     };
     const currentSignature = JSON.stringify(batches);
     if (currentSignature !== lastSharedBatchSignature.current) void persistMergedBatches();
@@ -1390,7 +1421,9 @@ export default function App() {
     const batch = batches.find(item => item.id === batchId);
     if (!batch || !window.confirm(`確定刪除物流紀錄「${batch.title}」？此操作只刪除批次紀錄，不會刪除訂單。`)) return;
     pendingDeletedBatchIds.current.add(batchId);
-    setBatches(prev => prev.filter(item => item.id !== batchId));
+    const topicKey = getBatchTopicKey(batch.artist, batch.campaign);
+    pendingDeletedBatchTopicKeys.current.add(topicKey);
+    setBatches(prev => prev.filter(item => getBatchTopicKey(item.artist, item.campaign) !== topicKey));
   };
 
   // User Profile Role Switch
@@ -1532,6 +1565,18 @@ export default function App() {
           window.alert(`商品已更新，但 ${updatedOrders.length - successfulRows.size} 筆舊訂單沒有成功寫入${failure?.error ? `：${failure.error.message}` : '，請重新儲存或聯絡管理員'}。`);
           return false;
         }
+      }
+      if (shouldRenameCampaign) {
+        const oldCampaignKey = normalizeBatchTopicName(oldCampaign);
+        setBatches(prev => keepRelevantBatchRecords(prev.map(batch => {
+          if (batch.artist.trim().toLowerCase() !== existing.artist.trim().toLowerCase()
+            || normalizeBatchTopicName(batch.campaign || '') !== oldCampaignKey) return batch;
+          return {
+            ...batch,
+            campaign: newCampaign.trim(),
+            title: newCampaign.trim(),
+          };
+        }), products.map(product => product.id === updated.id ? updated : product), orders));
       }
     }
     return true;

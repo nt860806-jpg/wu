@@ -101,10 +101,7 @@ export const ShippingPage: React.FC<ShippingPageProps> = ({
                       : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-mono font-bold text-slate-900">
-                      {batch.batchCode}
-                    </span>
+                  <div className="flex items-center justify-start mb-1.5">
                     <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/80 border border-slate-200">
                       {batch.artist}
                     </span>
@@ -134,9 +131,6 @@ export const ShippingPage: React.FC<ShippingPageProps> = ({
                     <Plane className="w-5 h-5" />
                   </div>
                   <div>
-                    <span className="text-xs font-mono text-rose-300 font-bold block">
-                      批次代號：{currentBatch.batchCode}
-                    </span>
                     <h3 className="text-lg sm:text-xl font-bold text-white">
                       {currentBatch.title}
                     </h3>
