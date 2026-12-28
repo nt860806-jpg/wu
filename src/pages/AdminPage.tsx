@@ -1362,6 +1362,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     (order.cancellationStatus && order.cancellationStatus !== 'none') ||
     Boolean(order.cancelledItems?.length)
   );
+  const activeOrderCount = orders.filter(order =>
+    order.orderStatus !== 'cancelled' && (!order.cancellationStatus || order.cancellationStatus === 'none')
+  ).length;
   const nicknameByMemberEmail = new Map<string, string>();
   [...orders]
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
@@ -2985,7 +2988,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               }`}
             >
               <Package className="w-4 h-4" />
-              <span>訂單管理與對帳核算 ({orders.length})</span>
+              <span>訂單管理與對帳核算 ({activeOrderCount})</span>
             </button>
 
             <button
