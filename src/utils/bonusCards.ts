@@ -13,6 +13,12 @@ export interface BonusCardChoice {
   notes: string;
 }
 
+/** Show the saved channel/group label without exposing the legacy internal group name. */
+export const getBonusCardGroupNameLabel = (groupName?: string) => {
+  const normalized = groupName?.trim();
+  return normalized && normalized !== '舊制特典組' ? `（${normalized}）` : '';
+};
+
 /** Return independent stored series, or translate the legacy campaign rule into one stable group. */
 export const getBonusCardGroups = (products: Product[], artist: string, campaign: string): BonusCardGroup[] => {
   const scoped = products.filter(product => product.artist === artist && product.campaign === campaign && !product.archived);
