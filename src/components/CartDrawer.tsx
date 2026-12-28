@@ -256,6 +256,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       if (config.fulfillmentMode !== 'preference') return false;
       if (config.orderEntitled <= 0) return false;
       const mode = bonusCardModes[config.key] || config.mode || 'preference';
+      if (mode === 'all_members') return false;
       return !hasCompleteBonusCardRanking(bonusCardPreferences[config.key] ?? config.saved, config.members);
     });
     if (incompleteBonus) {
@@ -740,9 +741,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <span className="block">{title}</span><span className="mt-0.5 block text-[10px] font-normal text-slate-500">{subtitle}</span>
                     </button>)}
                   </div>
-                  {mode === 'all_members' && <p className="rounded-lg bg-white/80 p-2 text-[10px] leading-relaxed text-slate-600">系統依各成員剩餘庫存由多到少分配，先避免同一買家拿到重複成員；只有其他成員無庫存時才重複。仍請排滿全部成員，供訂單核對。</p>}
-                  <>
-                    {mode !== 'all_members' && <p className="text-[10px] text-amber-900/80">{mode === 'sealed' ? `保留原包裝不拆；仍請排滿 ${config.members.length} 位成員。${config.sealedCardVisibility === 'visible' ? '透明包裝會依順位分配卡面。' : '不透明包裝隨機拿取、不扣拆卡庫存。'}` : `請依志願順序排列全部 ${config.members.length} 位成員（不可重複）。`}</p>}
+                  {mode === 'all_members' && <p className="rounded-lg bg-white/80 p-2 text-[10px] leading-relaxed text-slate-600">系統依各成員剩餘庫存由多到少分配，先避免同一買家拿到重複成員；只有其他成員無庫存時才重複。</p>}
+                  {mode !== 'all_members' && <>
+                    <p className="text-[10px] text-amber-900/80">{mode === 'sealed' ? `保留原包裝不拆；仍請排滿 ${config.members.length} 位成員。${config.sealedCardVisibility === 'visible' ? '透明包裝會依順位分配卡面。' : '不透明包裝隨機拿取、不扣拆卡庫存。'}` : `請依志願順序排列全部 ${config.members.length} 位成員（不可重複）。`}</p>
                     {config.members.length !== config.setSize && <p className="text-[10px] font-bold text-rose-600">團務設定的成員數與整套張數不一致，請聯絡團長修正。</p>}
                     <div className="grid grid-cols-3 gap-1.5">
                       {config.members.map(member => {
@@ -753,8 +754,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       })}
                     </div>
                     <p className="text-[10px] text-slate-600">目前志願：{current.join(' ＞ ') || '尚未選擇'}</p>
-                    {mode === 'sealed' && <label className="block text-[10px] font-semibold text-slate-700">包裝備註（選填）<input type="text" maxLength={500} value={bonusCardNotes[config.key] ?? config.savedNotes} onChange={event => setBonusCardNotes(previous => ({ ...previous, [config.key]: event.target.value }))} placeholder="例如：請保留外包裝" className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs" /></label>}
                   </>
+                  }
+                  {mode === 'sealed' && <label className="block text-[10px] font-semibold text-slate-700">包裝備註（選填）<input type="text" maxLength={500} value={bonusCardNotes[config.key] ?? config.savedNotes} onChange={event => setBonusCardNotes(previous => ({ ...previous, [config.key]: event.target.value }))} placeholder="例如：請保留外包裝" className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs" /></label>}
                 </section>;
               })}
 
