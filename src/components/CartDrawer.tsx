@@ -375,7 +375,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         bonusCardNotes: legacyChoice?.mode === 'sealed' ? legacyChoice.notes : undefined,
         secondPaymentAmount: groupShippingDeduction,
         shippingDeductionAmount: groupShippingDeduction,
-        shippingEnhancementLevel,
+        shippingEnhancementLevel: groupShippingEnhancementFee > 0 ? shippingEnhancementLevel : 'none',
         shippingEnhancementFee: groupShippingEnhancementFee,
         paymentAccount: paymentChoice === 'transfer' ? currentPaymentAccount : undefined,
         walletCreditApplied: groupWalletCredit,
