@@ -961,6 +961,10 @@ export default function App() {
       let updated = normalizeOrderPaymentStatus({
         ...statusUpdatedOrder,
       });
+      if (['taiwan_sorting_completed', 'domestic_shipping', 'shipment_completed', 'completed'].includes(status)) {
+        const lockedAt = new Date().toISOString();
+        updated = { ...updated, bonusCardGroupChoices: Object.fromEntries(Object.entries(updated.bonusCardGroupChoices || {}).map(([groupId, choice]) => [groupId, { ...choice, allocationLockedAt: choice.allocationLockedAt || lockedAt }])) };
+      }
       if (isNewOrderConfirmed(order, updated)) updated = allocateExistingExtraStock([updated], orders)[0] || updated;
       setOrders(prev => prev.map(item => item.id === orderId ? updated : item));
       void supabase.from('orders').update({ data: updated, updated_at: new Date().toISOString() }).eq('id', orderId);

@@ -142,7 +142,7 @@ export interface BonusCardGroup {
   allocation?: {
     createdAt: string;
     lockedAt?: string;
-    buyers: Record<string, { email: string; nickname: string; orderId?: string; entitledQuota?: number; quota: number; mode?: 'preference' | 'all_members' | 'sealed'; memberOrder?: string[]; sealedQuantity?: number; sealedVisibleQuantity?: number; sealedOpaqueQuantity?: number; randomFallback?: boolean; invalidatedAt?: string; invalidationReason?: string; received: string[] }>;
+    buyers: Record<string, { email: string; nickname: string; orderId?: string; entitledQuota?: number; quota: number; mode?: 'preference' | 'all_members' | 'sealed'; memberOrder?: string[]; sealedQuantity?: number; sealedVisibleQuantity?: number; sealedOpaqueQuantity?: number; randomFallback?: boolean; invalidatedAt?: string; invalidationReason?: string; received: string[]; lockedAt?: string; allocationSource?: 'system' | 'manual'; manualAdjustedAt?: string }>;
     remaining: Record<string, number>;
     shortfall?: string;
     accounting?: { entitled: number; assignedOpen: number; assignedSealedVisible: number; sealedOpaqueRandom: number; randomOrFixedGift: number; unassigned: number; invalidated: number };
@@ -167,6 +167,11 @@ export interface BonusCardGroupChoice {
   receivedMembers?: string[];
   unassignedQuantity?: number;
   allocationAt?: string;
+  allocationLockedAt?: string;
+  allocationSource?: 'system' | 'manual';
+  manualAdjustedAt?: string;
+  entitlementAnomaly?: boolean;
+  entitlementAnomalyReason?: string;
   entitlementSnapshot?: BonusCardGroupEntitlementSnapshot;
   backfillStatus?: 'not_required' | 'pending' | 'submitted' | 'expired_random' | 'locked';
   submittedAt?: string;

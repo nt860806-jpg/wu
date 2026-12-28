@@ -7,6 +7,8 @@ export interface AllocationBuyer {
   mode?: 'preference' | 'all_members' | 'sealed';
   entitledQuota?: number;
   sealedQuantity?: number;
+  /** Softly prefer cards this member has not received on an earlier trigger order. */
+  avoidMembers?: string[];
 }
 
 export interface AllocationResult {
@@ -39,9 +41,12 @@ export const allocateByPreference = (
     while (assigned[buyer.key].length < limit) {
       const alreadyReceived = new Set(assigned[buyer.key]);
       const stockOrder = [...memberNames].sort((a, b) => remaining[b] - remaining[a] || memberNames.indexOf(a) - memberNames.indexOf(b));
+      const preferenceOrder = buyer.avoidMembers?.length
+        ? [...buyer.preferences.filter(member => !buyer.avoidMembers?.includes(member)), ...buyer.preferences.filter(member => buyer.avoidMembers?.includes(member))]
+        : buyer.preferences;
       const preferred = buyer.mode === 'all_members'
         ? undefined
-        : buyer.preferences.find(member => remaining[member] > 0 && !alreadyReceived.has(member));
+        : preferenceOrder.find(member => remaining[member] > 0 && !alreadyReceived.has(member));
       const distinctFallback = stockOrder.find(member => remaining[member] > 0 && !alreadyReceived.has(member));
       const fallback = distinctFallback || stockOrder.find(member => remaining[member] > 0);
       const candidate = preferred || fallback;

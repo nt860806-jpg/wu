@@ -144,6 +144,6 @@ export const appendBonusEntitlementReversal = (
     }));
   if (!additions.length) return order;
   const bonusCardGroupChoices = Object.fromEntries(Object.entries(order.bonusCardGroupChoices || {}).map(([groupId, choice]) => [groupId,
-    choice.allocationAt ? { ...choice, receivedMembers: [], unassignedQuantity: choice.entitledQuantity, invalidatedAt: now, invalidationReason: reason } : choice]));
+    choice.allocationAt ? { ...choice, invalidatedAt: now, invalidationReason: reason, entitlementAnomaly: true, entitlementAnomalyReason: '取消／退款後累計資格可能低於門檻；保留原配卡結果供人工覆核。' } : choice]));
   return { ...order, bonusCardGroupEntitlementReversals: [...prior, ...additions], bonusCardGroupChoices };
 };

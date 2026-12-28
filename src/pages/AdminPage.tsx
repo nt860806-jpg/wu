@@ -179,7 +179,7 @@ const getAdminBonusCardSummary = (order: Order) =>
   `官方特典／滿額卡：累計應得 ${order.bonusCardEntitledQuantity ?? 0} 張，${getAdminBonusCardChoiceLabel(order)}`;
 
 const getAdminBonusCardGroupChoiceSummary = (choice: NonNullable<Order['bonusCardGroupChoices']>[string]) =>
-  `官方特典／滿額卡：累計應得 ${choice.entitledQuantity} 張，志願：${choice.memberOrder?.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}${choice.mode === 'all_members' ? '・全成員（全本命）' : choice.mode === 'sealed' ? '・不代拆（可排志願）' : ''}${choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}${choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}${choice.notes ? `・備註：${choice.notes}` : ''}`;
+  `官方特典／滿額卡：累計應得 ${choice.entitledQuantity} 張，志願：${choice.memberOrder?.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}${choice.mode === 'all_members' ? '・全成員（全本命）' : choice.mode === 'sealed' ? '・不代拆（可排志願）' : ''}${choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}${choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}${choice.allocationSource === 'manual' ? '・人工調整' : choice.allocationSource === 'system' ? '・系統分配' : ''}${choice.allocationLockedAt ? '・已鎖定' : ''}${choice.entitlementAnomaly ? `・異常待人工覆核：${choice.entitlementAnomalyReason || '資格快照與配卡不一致'}` : ''}${choice.notes ? `・備註：${choice.notes}` : ''}`;
 
 const getAdminBonusCardGroupSnapshotSummary = (snapshot: NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]) =>
   `官方特典／滿額卡：累計應得 ${snapshot.newlyEntitledQuantity} 張，志願：尚未填寫・${snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}`;

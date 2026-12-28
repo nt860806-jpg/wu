@@ -32,6 +32,7 @@ import { formatTaipeiDateTime } from '../utils/dateUtils';
 import { deleteImageFromR2, prepareImageUpload, uploadImageToR2 } from '../utils/imageUpload';
 import { getProductThumbnailUrl } from '../utils/productImages';
 import { BonusCardChoice, BonusCardMode, formatBonusCardChoice, getBonusCardChoice, getBonusCardGroups } from '../utils/bonusCards';
+import { calculateBonusEntitlementEvents, isBonusOrderEligible } from '../utils/bonusEntitlements';
 
 interface LoginPageProps {
   currentUser: UserProfile;
@@ -1203,8 +1204,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 const bonusChoice = getBonusCardChoice(order);
                 const orderArtist = order.items[0]?.artist || '';
                 const orderCampaign = order.items[0]?.campaign || order.campaign || '';
-                const bonusGroups = getBonusCardGroups(products, orderArtist, orderCampaign).filter(group => (group.fulfillmentMode || 'preference') === 'preference');
-                const hasBonusCardChoice = Boolean(order.bonusCardGroupEntitlementSnapshots && Object.keys(order.bonusCardGroupEntitlementSnapshots).length || order.bonusCardGroupChoices && Object.keys(order.bonusCardGroupChoices).length || order.bonusCardPreference || order.bonusCardMode || order.bonusCardEntitledQuantity != null || order.bonusCardMemberOrder?.length || order.pobPreference || order.items.some(item => item.pobPreference?.trim()));
+                const allBonusGroups = getBonusCardGroups(products, orderArtist, orderCampaign);
+                const bonusGroups = allBonusGroups.filter(group => (group.fulfillmentMode || 'preference') === 'preference');
+                const bonusGroupProgress = allBonusGroups.flatMap(group => {
+                  const hasEligibleItem = order.items.some(item => item.artist === orderArtist && item.campaign === orderCampaign && group.eligibleProductIds.includes(item.productId));
+                  if (!hasEligibleItem) return [];
+                  const events = calculateBonusEntitlementEvents(memberOrders, group, orderArtist, orderCampaign);
+                  const current = events.find(event => event.orderId === order.id);
+                  const previousTrigger = events.filter(event => event.newlyEntitledQuantity > 0 && event.orderId !== order.id && event.triggerOrderCreatedAt <= order.createdAt).at(-1);
+                  const savedSnapshot = order.bonusCardGroupEntitlementSnapshots?.[group.id];
+                  const newlyEntitledQuantity = current?.newlyEntitledQuantity ?? savedSnapshot?.newlyEntitledQuantity ?? order.bonusCardGroupChoices?.[group.id]?.entitledQuantity ?? 0;
+                  return [{ group, current, previousTrigger, savedSnapshot, newlyEntitledQuantity, eligible: isBonusOrderEligible(order, orderArtist, orderCampaign) }];
+                });
+                const editableBonusGroups = bonusGroupProgress.filter(progress => (progress.group.fulfillmentMode || 'preference') === 'preference' && progress.newlyEntitledQuantity > 0).map(progress => progress.group);
+                const hasBonusCardChoice = Boolean(bonusGroupProgress.length || order.bonusCardGroupEntitlementSnapshots && Object.keys(order.bonusCardGroupEntitlementSnapshots).length || order.bonusCardGroupChoices && Object.keys(order.bonusCardGroupChoices).length || order.bonusCardPreference || order.bonusCardMode || order.bonusCardEntitledQuantity != null || order.bonusCardMemberOrder?.length || order.pobPreference || order.items.some(item => item.pobPreference?.trim()));
                 const hasBonusCardConfig = bonusGroups.length > 0;
                 const campaignStatuses = orderCampaignGroups.map(group =>
                   getOrderCampaignStatus(order, group.artist, group.campaign, batches),
@@ -1258,7 +1271,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                               setDraftBonusMode(bonusChoice.mode);
                               setDraftBonusOrder(bonusChoice.memberOrder);
                               setDraftBonusNotes(bonusChoice.notes);
-                              setDraftBonusGroupChoices(Object.fromEntries(bonusGroups.map(group => {
+                              setDraftBonusGroupChoices(Object.fromEntries(editableBonusGroups.map(group => {
                                 const saved = order.bonusCardGroupChoices?.[group.id];
                                 const fallback = group.id.startsWith('legacy-') ? {
                                   groupName: group.name, entitledQuantity: order.bonusCardEntitledQuantity || 0,
@@ -1288,7 +1301,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
                     </div>
 
-                        {hasBonusCardChoice && <div className="-mt-2 space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"><p>滿額小卡許願順序</p>{order.bonusCardGroupChoices ? (Object.entries(order.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <p key={groupId}>官方特典／滿額卡：累計應得 {choice.entitledQuantity} 張，志願：{choice.memberOrder?.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}{choice.mode === 'all_members' ? '・全成員' : choice.mode === 'sealed' ? '・不代拆' : ''}{choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}{choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}</p>) : <p>{`官方特典／滿額卡：累計應得 ${order.bonusCardEntitledQuantity ?? 0} 張，志願：${bonusChoice.memberOrder.length ? bonusChoice.memberOrder.join(' ＞ ') : '尚未填寫'}`}</p>}{(Object.entries(order.bonusCardGroupEntitlementSnapshots || {}) as [string, NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]][]).filter(([groupId]) => !order.bonusCardGroupChoices?.[groupId]).map(([groupId, snapshot]) => <p key={groupId}>官方特典／滿額卡：累計應得 {snapshot.newlyEntitledQuantity} 張，志願：尚未填寫・{snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}</p>)}</div>}
+                        {hasBonusCardChoice && <div className="-mt-2 space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"><p>滿額小卡跨單累計</p>{bonusGroupProgress.map(({ group, current, previousTrigger, savedSnapshot, newlyEntitledQuantity, eligible }) => { const snapshot = current?.snapshot || savedSnapshot; const choice = order.bonusCardGroupChoices?.[group.id]; const earned = snapshot?.earnedQuantitySnapshot ?? previousTrigger?.earnedQuantitySnapshot ?? 0; const triggerLabel = newlyEntitledQuantity ? `本單新增應得 ${newlyEntitledQuantity} 張` : '本單新增 0 張'; return <p key={group.id}>{group.name}：累計已達 {earned} 張・{eligible ? triggerLabel : savedSnapshot ? `${triggerLabel}（下單快照，尚未納入有效歷史）` : '本單尚未納入有效累計'}{newlyEntitledQuantity ? `・本次志願：${choice?.memberOrder?.join(' ＞ ') || '尚未填寫'}` : ''}{previousTrigger ? `・參照觸發單 ${previousTrigger.orderId}` : ''}{choice?.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}{choice?.allocationSource === 'manual' ? '・人工調整' : ''}{choice?.entitlementAnomaly ? '・異常待人工覆核' : ''}</p>; })}</div>}
 
                     {editingNotesOrderId === order.id && canEditOrderNotes && (
                       <section className="space-y-3 rounded-2xl border border-rose-100 bg-rose-50/40 p-4">
@@ -1307,7 +1320,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-rose-300 focus:ring-2 focus:ring-rose-100"
                         />
                         </label>
-                        {(hasBonusCardConfig || hasBonusCardChoice) && <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3"><p className="text-xs font-bold text-amber-950">各組滿額卡模式與志願</p>{bonusGroups.map(group => {
+                        {(hasBonusCardConfig || hasBonusCardChoice) && <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3"><p className="text-xs font-bold text-amber-950">各組滿額卡模式與志願</p>{editableBonusGroups.length === 0 && <p className="text-[11px] text-slate-600">本單沒有新增應得張數。累計進度請參考上方；只有觸發新增張數的訂單可以編輯志願。</p>}{editableBonusGroups.map(group => {
                           const choice = draftBonusGroupChoices[group.id] || { groupName: group.name, entitledQuantity: 0, mode: 'preference' as const, memberOrder: [], notes: '' };
                           const locked = Boolean(group.allocation?.lockedAt || (group.id.startsWith('legacy-') && bonusAllocationLocked));
                           const updateChoice = (updates: Partial<BonusCardGroupChoice>) => setDraftBonusGroupChoices(current => ({ ...current, [group.id]: { ...choice, ...updates } }));
@@ -1331,7 +1344,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           <button type="button" disabled={isSavingOrderNotes} onClick={() => { setEditingNotesOrderId(''); setOrderNotesMessage(''); }} className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-600 disabled:opacity-50">取消</button>
                           <button
                             type="button"
-                            disabled={isSavingOrderNotes || bonusGroups.some(group => {
+                            disabled={isSavingOrderNotes || editableBonusGroups.some(group => {
                               const choice = draftBonusGroupChoices[group.id];
                               const locked = Boolean(group.allocation?.lockedAt || (group.id.startsWith('legacy-') && bonusAllocationLocked));
                               return !locked && group.preferenceRequired !== false && (choice?.memberOrder?.length !== group.members.length || new Set(choice?.memberOrder || []).size !== group.members.length);
@@ -1349,7 +1362,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                                 const legacyGroup = bonusGroups.find(group => group.id.startsWith('legacy-'));
                                 const legacyDraft = legacyGroup ? draftBonusGroupChoices[legacyGroup.id] : undefined;
                                 const choice = legacyDraft && !bonusAllocationLocked ? { mode: legacyDraft.mode, memberOrder: legacyDraft.memberOrder || [], notes: legacyDraft.notes || '' } as BonusCardChoice : undefined;
-                                const result = await onUpdateOrderPreferences(order.id, draftOrderNotes.trim(), choice, randomChoices.filter(value => !randomAllocationLockedItems.has(value.itemIndex)), Object.keys(draftBonusGroupChoices).length ? draftBonusGroupChoices : undefined);
+                                const result = await onUpdateOrderPreferences(order.id, draftOrderNotes.trim(), choice, randomChoices.filter(value => !randomAllocationLockedItems.has(value.itemIndex)), Object.keys(draftBonusGroupChoices).length ? { ...(order.bonusCardGroupChoices || {}), ...draftBonusGroupChoices } : undefined);
                                 if (result === true) {
                                   setEditingNotesOrderId('');
                                   setOrderNotesMessage('');

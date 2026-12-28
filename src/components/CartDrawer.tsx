@@ -254,7 +254,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
     const incompleteBonus = bonusCampaigns.find(config => {
       if (config.fulfillmentMode !== 'preference') return false;
-      if (config.required <= 0) return false;
+      if (config.orderEntitled <= 0) return false;
       const mode = bonusCardModes[config.key] || config.mode || 'preference';
       return !hasCompleteBonusCardRanking(bonusCardPreferences[config.key] ?? config.saved, config.members);
     });
@@ -297,8 +297,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       const groupFirstPaymentTotal = groupSubtotal - groupShippingDeduction + groupShippingEnhancementFee;
       const groupWalletCredit = Math.min(walletRemaining, Math.max(0, groupFirstPaymentTotal));
       walletRemaining -= groupWalletCredit;
-      const allCampaignBonusConfigs = bonusCampaigns.filter(config => config.artist === group.artist && config.campaign === group.campaign && config.required > 0);
-      const campaignBonusConfigs = allCampaignBonusConfigs.filter(config => config.fulfillmentMode === 'preference');
+      const allCampaignBonusConfigs = bonusCampaigns.filter(config => config.artist === group.artist && config.campaign === group.campaign);
+      const campaignBonusConfigs = allCampaignBonusConfigs.filter(config => config.fulfillmentMode === 'preference' && config.orderEntitled > 0);
       const bonusChoices: NonNullable<Order['bonusCardGroupChoices']> = Object.fromEntries(campaignBonusConfigs.map(config => {
         const mode = bonusCardModes[config.key] || config.mode;
         return [config.groupId, {
@@ -719,7 +719,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <p className="text-[10px] text-slate-500">加購費每次結帳收取一次，會列入本次首波應付金額。</p>
               </section>
 
-              {bonusCampaigns.filter(config => config.fulfillmentMode === 'preference' && config.required > 0).map(config => {
+              {bonusCampaigns.filter(config => config.fulfillmentMode === 'preference' && config.orderEntitled > 0).map(config => {
                 const mode = bonusCardModes[config.key] || config.mode;
                 const current = bonusCardPreferences[config.key] ?? config.saved;
                 const setOrder = (next: string[]) => setBonusCardPreferences(previous => ({ ...previous, [config.key]: next }));
