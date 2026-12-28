@@ -1057,6 +1057,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [orderSortMode, setOrderSortMode] = useState<'time' | 'nameAsc' | 'nameDesc'>('time');
   const [expandedOrderDetails, setExpandedOrderDetails] = useState<Record<string, boolean>>({});
   const [partialOrderedCountDrafts, setPartialOrderedCountDrafts] = useState<Record<string, string>>({});
+  const [secondPaymentAmountDrafts, setSecondPaymentAmountDrafts] = useState<Record<string, string>>({});
   const [partialShipmentCountDrafts, setPartialShipmentCountDrafts] = useState<Record<string, string>>({});
   const [partialShipmentSkuRateDrafts, setPartialShipmentSkuRateDrafts] = useState<Record<string, string>>({});
   const [partialShipmentQuantityDrafts, setPartialShipmentQuantityDrafts] = useState<Record<string, string>>({});
@@ -1097,7 +1098,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [editBankLastFive, setEditBankLastFive] = useState('');
   const [editSocialNickname, setEditSocialNickname] = useState('');
   // Requirement 3: 後台訂單新增一欄填寫二補金額
-  const [editSecondPaymentAmount, setEditSecondPaymentAmount] = useState<number>(0);
+  const [editSecondPaymentAmount, setEditSecondPaymentAmount] = useState<string>('0');
   const [editPaymentAccount, setEditPaymentAccount] = useState<string>('391 一卡通 0000002518629057');
   const [orderEditCloseConfirmation, setOrderEditCloseConfirmation] = useState(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
@@ -2493,7 +2494,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setEditBankLastFive(order.bankLastFive || '');
     setEditSocialNickname(getOrderNickname(order));
     // Requirement 3: 二補金額與付款方式
-    setEditSecondPaymentAmount(order.secondPaymentAmount ?? 0);
+    setEditSecondPaymentAmount(String(order.secondPaymentAmount ?? 0));
     setEditPaymentAccount(order.paymentAccount || '391 一卡通 0000002518629057');
     setOrderEditCloseConfirmation(false);
     setSaveSuccessNotice(false);
@@ -2504,7 +2505,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     || editNotes !== (editingOrder.notes || '')
     || editBankLastFive.trim() !== (editingOrder.bankLastFive || '')
     || editSocialNickname !== getOrderNickname(editingOrder)
-    || (groupOrderItemsByCampaign(editingOrder.items, editingOrder.campaign).length === 1 && editSecondPaymentAmount !== (editingOrder.secondPaymentAmount ?? 0))
+    || (groupOrderItemsByCampaign(editingOrder.items, editingOrder.campaign).length === 1 && (Number(editSecondPaymentAmount) || 0) !== (editingOrder.secondPaymentAmount ?? 0))
     || editPaymentAccount !== (editingOrder.paymentAccount || '391 一卡通 0000002518629057')
   ));
 
@@ -4257,14 +4258,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   <div className="flex items-center gap-1">
                                     <span className="text-slate-400 font-bold text-xs">$</span>
                                     <input
-                                      type="number"
-                                      min={0}
-                                      value={getCampaignSecondPaymentAmount(order, group.artist, group.campaign) + getCampaignArrivalFreightTotal(order, group.artist, group.campaign)}
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={secondPaymentAmountDrafts[`${order.id}:${group.artist}:${group.campaign}`] ?? String(getCampaignSecondPaymentAmount(order, group.artist, group.campaign) + getCampaignArrivalFreightTotal(order, group.artist, group.campaign))}
                                       onChange={(e) => {
-                                        const val = Number(e.target.value);
-                                        if (onUpdateOrderDetails) {
-                                          onUpdateOrderDetails(order.id, withCampaignSecondPaymentAmount(order, group.artist, group.campaign, Math.max(0, val - getCampaignArrivalFreightTotal(order, group.artist, group.campaign))));
-                                        }
+                                        setSecondPaymentAmountDrafts(previous => ({ ...previous, [`${order.id}:${group.artist}:${group.campaign}`]: e.target.value.replace(/\D/g, '') }));
+                                      }}
+                                      onBlur={() => {
+                                        const draftKey = `${order.id}:${group.artist}:${group.campaign}`;
+                                        const draft = secondPaymentAmountDrafts[draftKey];
+                                        if (draft === undefined) return;
+                                        const val = Number(draft) || 0;
+                                        if (onUpdateOrderDetails) onUpdateOrderDetails(order.id, withCampaignSecondPaymentAmount(order, group.artist, group.campaign, Math.max(0, val - getCampaignArrivalFreightTotal(order, group.artist, group.campaign))));
+                                        setSecondPaymentAmountDrafts(previous => {
+                                          const next = { ...previous };
+                                          delete next[draftKey];
+                                          return next;
+                                        });
                                       }}
                                       className="w-20 px-2 py-1 text-xs rounded-lg border border-amber-300 bg-amber-50/60 font-mono font-bold text-amber-950 focus:outline-rose-500 focus:bg-white"
                                       placeholder="0"
@@ -5180,10 +5190,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-amber-600">NT$</span>
                     <input
-                      type="number"
-                      min={0}
+                      type="text"
+                      inputMode="numeric"
                       value={editSecondPaymentAmount}
-                      onChange={e => setEditSecondPaymentAmount(Number(e.target.value))}
+                      onChange={e => setEditSecondPaymentAmount(e.target.value.replace(/\D/g, ''))}
                       className="w-full pl-10 pr-3 py-2 text-xs font-mono rounded-xl border border-amber-300 bg-amber-50/40 focus:outline-rose-500 font-bold text-amber-950"
                       placeholder="0"
                     />
