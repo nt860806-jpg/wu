@@ -31,7 +31,7 @@ import { canChooseRefundForOrder, getCampaignSecondPaymentAmount, getOrderGroupS
 import { formatTaipeiDateTime } from '../utils/dateUtils';
 import { deleteImageFromR2, prepareImageUpload, uploadImageToR2 } from '../utils/imageUpload';
 import { getProductThumbnailUrl } from '../utils/productImages';
-import { BonusCardChoice, BonusCardMode, formatBonusCardChoice, getBonusCardChoice, getBonusCardGroups } from '../utils/bonusCards';
+import { BonusCardChoice, BonusCardMode, formatBonusCardChoice, getBonusCardChoice, getBonusCardGroupNameLabel, getBonusCardGroups } from '../utils/bonusCards';
 import { calculateBonusEntitlementEvents, isBonusOrderEligible } from '../utils/bonusEntitlements';
 
 interface LoginPageProps {
@@ -1301,7 +1301,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
                     </div>
 
-                        {hasBonusCardChoice && <div className="-mt-2 space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"><p>滿額小卡跨單累計</p>{bonusGroupProgress.map(({ group, current, previousTrigger, savedSnapshot, newlyEntitledQuantity, eligible }) => { const snapshot = current?.snapshot || savedSnapshot; const choice = order.bonusCardGroupChoices?.[group.id]; const earned = snapshot?.earnedQuantitySnapshot ?? previousTrigger?.earnedQuantitySnapshot ?? 0; const triggerLabel = newlyEntitledQuantity ? `本單新增應得 ${newlyEntitledQuantity} 張` : '本單新增 0 張'; return <p key={group.id}>{group.name}：累計已達 {earned} 張・{eligible ? triggerLabel : savedSnapshot ? `${triggerLabel}（下單快照，尚未納入有效歷史）` : '本單尚未納入有效累計'}{newlyEntitledQuantity ? `・本次志願：${choice?.memberOrder?.join(' ＞ ') || '尚未填寫'}` : ''}{previousTrigger ? `・參照觸發單 ${previousTrigger.orderId}` : ''}{choice?.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}{choice?.allocationSource === 'manual' ? '・人工調整' : ''}{choice?.entitlementAnomaly ? '・異常待人工覆核' : ''}</p>; })}</div>}
+                        {hasBonusCardChoice && <div className="-mt-2 space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"><p>滿額小卡跨單累計</p>{bonusGroupProgress.map(({ group, current, previousTrigger, savedSnapshot, newlyEntitledQuantity, eligible }) => { const snapshot = current?.snapshot || savedSnapshot; const choice = order.bonusCardGroupChoices?.[group.id]; const earned = snapshot?.earnedQuantitySnapshot ?? previousTrigger?.earnedQuantitySnapshot ?? 0; const triggerLabel = newlyEntitledQuantity ? `本單新增應得 ${newlyEntitledQuantity} 張` : '本單新增 0 張'; return <p key={group.id}>官方特典／滿額卡{getBonusCardGroupNameLabel(group.name)}：累計已達 {earned} 張・{eligible ? triggerLabel : savedSnapshot ? `${triggerLabel}（下單快照，尚未納入有效歷史）` : '本單尚未納入有效累計'}{newlyEntitledQuantity ? `・本次志願：${choice?.memberOrder?.join(' ＞ ') || '尚未填寫'}` : ''}{previousTrigger ? `・參照觸發單 ${previousTrigger.orderId}` : ''}{choice?.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}{choice?.allocationSource === 'manual' ? '・人工調整' : ''}{choice?.entitlementAnomaly ? '・異常待人工覆核' : ''}</p>; })}</div>}
 
                     {editingNotesOrderId === order.id && canEditOrderNotes && (
                       <section className="space-y-3 rounded-2xl border border-rose-100 bg-rose-50/40 p-4">
@@ -1660,12 +1660,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   const modeLabel = choice.mode === 'all_members' ? '全成員' : choice.mode === 'sealed' ? '不代拆（可排志願）' : '排志願序';
                   return <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 text-sm">
                     <h4 className="mb-2 font-bold text-amber-900">下單備註與特典志願</h4>
-                    {hasBonusCard && (reviewingOrder.bonusCardGroupChoices ? <div className="space-y-1">{(Object.entries(reviewingOrder.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId}><p>官方特典／滿額卡：累計應得 {choice.entitledQuantity} 張，志願：{choice.memberOrder?.join(' ＞ ') || '尚未填寫'}{choice.mode === 'all_members' ? '・全成員' : choice.mode === 'sealed' ? '・不代拆可排志願' : ''}</p>{choice.notes && <p>包裝備註：{choice.notes}</p>}</div>)}</div> : <div className="space-y-1">
+                    {hasBonusCard && (reviewingOrder.bonusCardGroupChoices ? <div className="space-y-1">{(Object.entries(reviewingOrder.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId}><p>官方特典／滿額卡{getBonusCardGroupNameLabel(choice.groupName)}：累計應得 {choice.entitledQuantity} 張，志願：{choice.memberOrder?.join(' ＞ ') || '尚未填寫'}{choice.mode === 'all_members' ? '・全成員' : choice.mode === 'sealed' ? '・不代拆可排志願' : ''}</p>{choice.notes && <p>包裝備註：{choice.notes}</p>}</div>)}</div> : <div className="space-y-1">
                       <p>官方特典／滿額卡：累計應得 {reviewingOrder.bonusCardEntitledQuantity ?? 0} 張，志願：{choice.memberOrder.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}</p>
                       <p>選擇模式：{modeLabel}</p>
                       {choice.notes.trim() && <p className="whitespace-pre-wrap break-words">包裝備註：{choice.notes}</p>}
                     </div>)}
-                    {(Object.entries(reviewingOrder.bonusCardGroupEntitlementSnapshots || {}) as [string, NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]][]).filter(([groupId]) => !reviewingOrder.bonusCardGroupChoices?.[groupId]).map(([groupId, snapshot]) => <p key={groupId}>官方特典／滿額卡：累計應得 {snapshot.newlyEntitledQuantity} 張，志願：尚未填寫・{snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}</p>)}
+                    {(Object.entries(reviewingOrder.bonusCardGroupEntitlementSnapshots || {}) as [string, NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]][]).filter(([groupId]) => !reviewingOrder.bonusCardGroupChoices?.[groupId]).map(([groupId, snapshot]) => <p key={groupId}>官方特典／滿額卡{getBonusCardGroupNameLabel(snapshot.groupName)}：累計應得 {snapshot.newlyEntitledQuantity} 張，志願：尚未填寫・{snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}</p>)}
                     {reviewingOrder.notes && <p className={`${hasBonusCard ? 'mt-2 border-t border-amber-200 pt-2' : ''} whitespace-pre-wrap break-words`}>訂單備註：{reviewingOrder.notes}</p>}
                   </section>;
                 })()}
