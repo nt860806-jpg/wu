@@ -1099,6 +1099,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Requirement 3: 後台訂單新增一欄填寫二補金額
   const [editSecondPaymentAmount, setEditSecondPaymentAmount] = useState<number>(0);
   const [editPaymentAccount, setEditPaymentAccount] = useState<string>('391 一卡通 0000002518629057');
+  const [orderEditCloseConfirmation, setOrderEditCloseConfirmation] = useState(false);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
   const [exportNotice, setExportNotice] = useState(false);
   const [artistName, setArtistName] = useState('');
@@ -2486,7 +2487,38 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     // Requirement 3: 二補金額與付款方式
     setEditSecondPaymentAmount(order.secondPaymentAmount ?? 0);
     setEditPaymentAccount(order.paymentAccount || '391 一卡通 0000002518629057');
+    setOrderEditCloseConfirmation(false);
+    setSaveSuccessNotice(false);
   };
+
+  const isOrderEditDirty = Boolean(editingOrder && !saveSuccessNotice && (
+    editStatus !== editingOrder.orderStatus
+    || editNotes !== (editingOrder.notes || '')
+    || editBankLastFive.trim() !== (editingOrder.bankLastFive || '')
+    || editSocialNickname !== getOrderNickname(editingOrder)
+    || (groupOrderItemsByCampaign(editingOrder.items, editingOrder.campaign).length === 1 && editSecondPaymentAmount !== (editingOrder.secondPaymentAmount ?? 0))
+    || editPaymentAccount !== (editingOrder.paymentAccount || '391 一卡通 0000002518629057')
+  ));
+
+  const handleRequestClose = () => {
+    if (isOrderEditDirty) {
+      setOrderEditCloseConfirmation(true);
+      return;
+    }
+    setOrderEditCloseConfirmation(false);
+    setEditingOrder(null);
+  };
+
+  useEffect(() => {
+    if (!editingOrder) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      handleRequestClose();
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [editingOrder, isOrderEditDirty]);
 
   const handleOpenBatchSellerShippingLinks = () => {
     if (!isAdmin || selectedOrderIds.length === 0) return;
@@ -2552,6 +2584,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       onUpdateOrderStatus(editingOrder.id, editStatus);
     }
 
+    setOrderEditCloseConfirmation(false);
     setSaveSuccessNotice(true);
     setTimeout(() => {
       setSaveSuccessNotice(false);
@@ -5026,11 +5059,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
       {/* MODAL: EDIT SINGLE ORDER (去掉取件門市、門市 6 碼店號、7-11 賣貨便寄件代碼) */}
       {editingOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 space-y-4 shadow-xl border border-slate-100 animate-in fade-in zoom-in-95">
-            <div className="flex justify-between items-start pb-3 border-b border-slate-100">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs sm:p-6"
+          onClick={event => { if (event.target === event.currentTarget) handleRequestClose(); }}
+        >
+          <div role="dialog" aria-modal="true" aria-labelledby="edit-order-modal-title" className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-xl animate-in fade-in zoom-in-95">
+            <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
               <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <h3 id="edit-order-modal-title" className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <Edit className="w-4 h-4 text-rose-600" />
                   <span>編輯跟團訂單資料與狀態</span>
                 </h3>
@@ -5040,12 +5076,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setEditingOrder(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg"
+                onClick={handleRequestClose}
+                aria-label="關閉訂單編輯視窗"
+                className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X className="w-5 h-5" />
               </button>
-            </div>
+            </header>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6">
 
             {saveSuccessNotice && (
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
@@ -5057,7 +5096,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             {editingOrder.bonusCardGroupChoices && <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">{(Object.entries(editingOrder.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId}>{getAdminBonusCardGroupChoiceSummary(choice)}</div>)}</div>}
             {!editingOrder.bonusCardGroupChoices && (editingOrder.bonusCardPreference || editingOrder.bonusCardMode || editingOrder.pobPreference) && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"><strong>{getAdminBonusCardSummary(editingOrder)}</strong></div>}
 
-            <section className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <section className="max-h-36 space-y-2 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50 p-3">
               <h4 className="text-[11px] font-bold text-slate-700">訂單商品明細</h4>
               {editingOrder.items.map((item, itemIndex) => {
                 const itemProduct = findCurrentProductForOrderItem(item, editingOrder.campaign, products, productsById);
@@ -5088,7 +5127,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
 
               {/* Customer & Social Nickname */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="text-slate-600 block mb-1 font-medium">訂購人真實姓名</label>
                   <input
@@ -5176,14 +5215,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setEditingOrder(null)}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                取消
-              </button>
+            </div>
+
+            <footer className="flex shrink-0 flex-col gap-3 border-t border-slate-100 bg-white px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              {orderEditCloseConfirmation && isOrderEditDirty ? (
+                <div className="flex min-w-0 flex-1 flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-xs font-semibold text-amber-900">有尚未儲存的修改，要放棄嗎？</p>
+                  <div className="flex shrink-0 gap-2">
+                    <button type="button" onClick={() => setOrderEditCloseConfirmation(false)} className="rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-amber-100">繼續編輯</button>
+                    <button type="button" onClick={() => { setOrderEditCloseConfirmation(false); setEditingOrder(null); }} className="rounded-lg bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-700">放棄修改</button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleRequestClose}
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  取消
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSaveOrderEdits}
@@ -5192,7 +5243,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <Check className="w-4 h-4" />
                 <span>儲存訂單變更</span>
               </button>
-            </div>
+            </footer>
           </div>
         </div>
       )}
