@@ -2409,6 +2409,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   }, [isAdmin, currentUser?.email, productTitleRepairKey]);
 
   const batchTotalOrders = currentBatchOrders.length;
+  const batchUniqueMemberCount = new Set(currentBatchOrders.map(order => {
+    const email = order.email?.trim().toLocaleLowerCase();
+    const phone = order.phone?.replace(/\D/g, '');
+    return email ? `email:${email}` : phone ? `phone:${phone}` : `order:${order.id}`;
+  })).size;
   const batchTotalItemsCount = currentBatchOrders.reduce(
     (sum, o) => sum + o.items.reduce((iSum, item) => iSum + item.quantity, 0),
     0
@@ -3774,10 +3779,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <div className="col-span-2 sm:col-span-1 p-3 bg-slate-50 rounded-2xl border border-slate-100">
                   <div className="grid grid-cols-2">
                     <div className="pr-2">
-                      <span className="text-[11px] text-slate-500 font-medium block">本團跟團總人次</span>
+                      <span className="text-[11px] text-slate-500 font-medium block">本團跟團人數</span>
                       <span className="text-lg font-bold text-slate-900 font-mono">
-                        {batchTotalOrders} <span className="text-xs font-normal text-slate-500">筆訂單</span>
+                        {batchUniqueMemberCount} <span className="text-xs font-normal text-slate-500">人</span>
                       </span>
+                      <span className="mt-0.5 block text-[10px] font-medium text-slate-500">共 {batchTotalOrders} 筆訂單</span>
                     </div>
                     <div className="pl-3">
                       <span className="text-[11px] text-slate-500 font-medium block">周邊總採購件數</span>
