@@ -46,7 +46,7 @@ import { deleteImageFromR2, prepareImageThumbnail, prepareImageUpload, uploadIma
 import { getTaipeiDate, isProductAvailable, supabase } from '../lib/supabase';
 import { canManageArtistGroups, useArtistGroups } from '../hooks/useArtistGroups';
 import { getProductListingKey, getProductThumbnailUrl } from '../utils/productImages';
-import { getBonusCardChoice, getBonusCardGroupNameLabel } from '../utils/bonusCards';
+import { getBonusCardChoice, getBonusCardGroupNameLabel, getBonusCardGroups } from '../utils/bonusCards';
 import { formatTaipeiDateTime } from '../utils/dateUtils';
 import { SmartAllocationPanel } from '../components/SmartAllocationPanel';
 
@@ -4083,6 +4083,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           quickFilterMatchesCampaign(order, group.artist, group.campaign)
                         );
                         return campaignGroups.map((group, groupIndex) => {
+                        const currentBonusGroups = getBonusCardGroups(products, group.artist, group.campaign);
+                        const activeBonusGroupIds = new Set(currentBonusGroups.map(bonusGroup => bonusGroup.id));
+                        const hasActiveExplicitBonusGroups = currentBonusGroups.some(bonusGroup => !bonusGroup.id.startsWith('legacy-'));
+                        const hasActiveLegacyBonusGroup = currentBonusGroups.some(bonusGroup => bonusGroup.id.startsWith('legacy-'));
+                        const activeBonusChoices = Object.entries(order.bonusCardGroupChoices || {}).filter(([groupId]) => activeBonusGroupIds.has(groupId)) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][];
+                        const activeBonusSnapshots = Object.entries(order.bonusCardGroupEntitlementSnapshots || {}).filter(([groupId]) => activeBonusGroupIds.has(groupId) && !activeBonusChoices.some(([choiceGroupId]) => choiceGroupId === groupId)) as [string, NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]][];
                         const campaignKey = getCampaignStatusKey(group.artist, group.campaign);
                         const campaignSubtotal = getOrderCampaignSubtotal(group.items);
                         const groupCurrencyTotals = group.items.reduce((totals, item) => {
@@ -4215,14 +4221,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   {isDetailsExpanded ? '收合明細' : `查看全部 ${group.items.length} 項`}
                                 </button>
                               )}
-                              {!order.bonusCardPreference && !order.bonusCardMode && order.pobPreference && campaignGroups.length === 1 && (
+                              {hasActiveLegacyBonusGroup && !hasActiveExplicitBonusGroups && !activeBonusChoices.length && (order.bonusCardPreference || order.bonusCardMode || order.pobPreference) && campaignGroups.length === 1 && (
                                 <div className={`text-[11px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded mt-1 border border-amber-200 ${isDetailsExpanded || group.items.length <= 2 ? 'whitespace-normal break-words' : 'line-clamp-1'}`}>
                                   {getAdminBonusCardSummary(order)}
                                 </div>
                               )}
-                              {order.bonusCardGroupChoices && campaignGroups.length === 1 && (Object.entries(order.bonusCardGroupChoices) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][]).map(([groupId, choice]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">{getAdminBonusCardGroupChoiceSummary(choice)}</div>)}
-                              {order.bonusCardGroupEntitlementSnapshots && Object.entries(order.bonusCardGroupEntitlementSnapshots).filter(([groupId]) => !order.bonusCardGroupChoices?.[groupId]).map(([groupId, snapshot]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">{getAdminBonusCardGroupSnapshotSummary(snapshot)}</div>)}
-                              {!order.bonusCardGroupChoices && (order.bonusCardPreference || order.bonusCardMode) && campaignGroups.length === 1 && <div className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">{getAdminBonusCardSummary(order)}</div>}
+                              {activeBonusChoices.length > 0 && campaignGroups.length === 1 && activeBonusChoices.map(([groupId, choice]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">{getAdminBonusCardGroupChoiceSummary(choice)}</div>)}
+                              {activeBonusSnapshots.map(([groupId, snapshot]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">{getAdminBonusCardGroupSnapshotSummary(snapshot)}</div>)}
                               {order.notes && groupIndex === 0 && (
                                 <div className={`text-[10px] text-slate-400 italic mt-0.5 ${isDetailsExpanded || group.items.length <= 2 ? 'whitespace-normal break-words' : 'line-clamp-1'}`}>
                                   備註: {order.notes}

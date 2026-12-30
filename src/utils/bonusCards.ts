@@ -32,6 +32,11 @@ export const getBonusCardGroups = (products: Product[], artist: string, campaign
       groupsById.set(group.id, group);
     }
   }
+  // Explicit bonusCardGroups are the current campaign configuration. Do not
+  // synthesize an additional legacy group from stale product-level fields.
+  if (groupsById.size) {
+    return Array.from(groupsById.values()).sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.name.localeCompare(b.name));
+  }
   const legacy = scoped.find(product => (product.bonusCardTriggerMode ? product.bonusCardTriggerMode !== 'none' : (product.bonusCardThreshold || 0) > 0) && product.bonusCardMembers?.length);
   if (!legacy) return Array.from(groupsById.values()).sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.name.localeCompare(b.name));
   const legacyGroup: BonusCardGroup = {
