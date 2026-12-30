@@ -24,6 +24,7 @@ import {
 import { Product, Artist, ProductCategory, ActivePage, UserProfile, BonusCardMemberCard, normalizeOfficialPaymentAccount } from '../types';
 import { PageHeader } from '../components/PageHeader';
 import { useArtistGroups } from '../hooks/useArtistGroups';
+import { DEFAULT_ARTIST_MEMBER_MODULES, getArtistMemberSnapshot, getArtistMembers, useArtistMemberModules } from '../hooks/useArtistMemberModules';
 import { isProductAvailable, supabase } from '../lib/supabase';
 import { deleteImageFromR2, prepareImageThumbnail, prepareImageUpload, uploadImageToR2 } from '../utils/imageUpload';
 import { getProductThumbnailUrl, sortProductListingItems } from '../utils/productImages';
@@ -96,6 +97,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   onSwitchUserRole,
 }) => {
   const { activeGroups } = useArtistGroups();
+  const { modules: artistMemberModules } = useArtistMemberModules();
   const isAdmin = currentUser?.role === 'admin';
   const isEditingGroup = Boolean(editingProducts?.length);
   const [openCampaigns, setOpenCampaigns] = useState<string[]>([]);
@@ -119,7 +121,10 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   const draftArray = (value: unknown): any[] => Array.isArray(value) ? value : [];
   const draftStrings = (value: unknown): string[] => draftArray(value).filter((item): item is string => typeof item === 'string');
 
-  const [artist, setArtist] = useState<Artist>(editingProduct?.artist || savedDraft?.artist || '');
+  const initialArtist = editingProduct?.artist || savedDraft?.artist || '';
+  const initialArtistMembers = getArtistMembers(DEFAULT_ARTIST_MEMBER_MODULES, initialArtist);
+  const savedBonusMembers = draftStrings(savedDraft?.bonusCardMembers);
+  const [artist, setArtist] = useState<Artist>(initialArtist);
   const [campaign, setCampaign] = useState<string>(editingProduct?.campaign || savedDraft?.campaign || '');
   const [category, setCategory] = useState<ProductCategory>(editingProduct?.category || savedDraft?.category || '' as ProductCategory);
   const [title, setTitle] = useState(editingProduct?.title || savedDraft?.title || '');
@@ -141,9 +146,9 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
   const [bonusCardQuantityStep, setBonusCardQuantityStep] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.quantityStep ?? editingProduct?.bonusCardQuantityStep ?? savedDraft?.bonusCardQuantityStep ?? 1);
   const [bonusCardQuantityAward, setBonusCardQuantityAward] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.quantityAward ?? editingProduct?.bonusCardQuantityAward ?? savedDraft?.bonusCardQuantityAward ?? 1);
   const [bonusCardRewardProductIds, setBonusCardRewardProductIds] = useState<string[]>(editingProduct?.bonusCardGroups?.[0]?.eligibleProductIds ?? editingProduct?.bonusCardRewardProductIds ?? (editingProducts?.length ? editingProducts.filter(product => product.bonusCardEligible !== false).map(product => product.id) : draftStrings(savedDraft?.bonusCardRewardProductIds).length ? draftStrings(savedDraft?.bonusCardRewardProductIds) : [editingProduct?.id || primaryProductId]));
-  const [bonusCardSetSize, setBonusCardSetSize] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.setSize ?? editingProduct?.bonusCardSetSize ?? savedDraft?.bonusCardSetSize ?? 9);
+  const [bonusCardSetSize, setBonusCardSetSize] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.setSize ?? editingProduct?.bonusCardSetSize ?? savedDraft?.bonusCardSetSize ?? (initialArtistMembers.length || 9));
   const [bonusCardReserveSets, setBonusCardReserveSets] = useState<number>(editingProduct?.bonusCardGroups?.[0]?.reserveSets ?? editingProduct?.bonusCardReserveSets ?? savedDraft?.bonusCardReserveSets ?? 0);
-  const [bonusCardMembersText, setBonusCardMembersText] = useState<string>((editingProduct?.bonusCardGroups?.[0]?.members || editingProduct?.bonusCardMembers || draftStrings(savedDraft?.bonusCardMembers)).join(', '));
+  const [bonusCardMembersText, setBonusCardMembersText] = useState<string>((editingProduct?.bonusCardGroups?.[0]?.members || editingProduct?.bonusCardMembers || (savedBonusMembers.length ? savedBonusMembers : initialArtistMembers)).join(', '));
   const [bonusCardGroupName, setBonusCardGroupName] = useState(editingProduct?.bonusCardGroups?.[0]?.name || '舊制特典組');
   const [bonusCardFulfillmentMode, setBonusCardFulfillmentMode] = useState(editingProduct?.bonusCardGroups?.[0]?.fulfillmentMode ?? 'preference');
   const [bonusCardDisplayOrder, setBonusCardDisplayOrder] = useState(editingProduct?.bonusCardGroups?.[0]?.displayOrder ?? 0);
@@ -192,7 +197,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
     editingProduct?.pobDetail || savedDraft?.pobDetail || ''
   );
   const [memberOptionsText, setMemberOptionsText] = useState(
-    editingProduct?.memberOptions?.join(', ') || savedDraft?.memberOptionsText || ''
+    editingProduct?.memberOptions?.join(', ') || savedDraft?.memberOptionsText || initialArtistMembers.join(', ')
   );
   const [canChooseMember, setCanChooseMember] = useState<boolean>(
     editingProduct ? Boolean(editingProduct.memberOptions?.length) && !editingProduct.is_random_item : Boolean(savedDraft?.canChooseMember) && !Boolean(savedDraft?.is_random_item)
@@ -1067,7 +1072,22 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                     <select
                       required
                       value={artist}
-                      onChange={e => setArtist(e.target.value as Artist)}
+                      onChange={e => {
+                        const nextArtist = e.target.value as Artist;
+                        setArtist(nextArtist);
+                        if (!editingProduct) {
+                          const snapshot = getArtistMemberSnapshot(artistMemberModules, nextArtist);
+                          if (snapshot.members.length) {
+                            const members = snapshot.members;
+                            setBonusCardMembersText(members.join(', '));
+                            setBonusCardSetSize(snapshot.setSize);
+                            setMemberOptionsText(members.join(', '));
+                            setRandomSetSize(snapshot.setSize);
+                            setAdditionalBonusGroups(groups => groups.map(group => ({ ...group, membersText: members.join(', '), setSize: snapshot.setSize })));
+                            setAdditionalProducts(products => products.map(product => ({ ...product, memberOptionsText: members.join(', '), set_size: snapshot.setSize })));
+                          }
+                        }
+                      }}
                       className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white focus:outline-rose-500 font-bold text-slate-900"
                     >
                       <option value="">請選擇藝人團體</option>
@@ -1188,10 +1208,10 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                 </div>}
                 {bonusCardTriggerMode !== 'none' && <>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-[11px] font-semibold text-slate-700">完整一套張數<input type="number" min={1} step={1} value={bonusCardSetSize} onChange={event => setBonusCardSetSize(Number(event.target.value) || 1)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label><label className="text-[11px] font-semibold text-slate-700">預留販售套數<input type="number" min={0} step={1} value={bonusCardReserveSets} onChange={event => setBonusCardReserveSets(Number(event.target.value) || 0)} className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /></label></div>
-                  <label className="block text-[11px] font-semibold text-slate-700">特典卡成員名單<input type="text" value={bonusCardMembersText} onChange={event => setBonusCardMembersText(event.target.value)} placeholder="娜璉、定延、桃、紗、效、南、多、彩、瑜" className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /><span className="mt-1 block text-[10px] text-slate-500">以逗號或頓號分隔，必須與一套張數相同且不能重複。</span></label>
+                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"><label className="block text-[11px] font-semibold text-slate-700">特典卡成員名單<input type="text" value={bonusCardMembersText} onChange={event => setBonusCardMembersText(event.target.value)} placeholder="依藝人團體自動帶入成員" className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm" /><span className="mt-1 block text-[10px] text-slate-500">以逗號或頓號分隔，必須與一套張數相同且不能重複。帶入後可單獨編輯。</span></label><label className="block text-[10px] font-semibold text-slate-600">套用其他成員模組<select value="" onChange={event => { const members = getArtistMembers(artistMemberModules, event.target.value); if (!members.length) return; setBonusCardMembersText(members.join(', ')); setBonusCardSetSize(members.length); }} className="mt-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs"><option value="">選擇模組</option>{artistMemberModules.map(module => <option key={module.id} value={module.artist}>{module.artist}（{module.members.length} 人）</option>)}</select></label></div>
                 </>}
                 <div className="space-y-2 border-t border-amber-200 pt-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-bold text-amber-950">其他通路／特典組</p><button type="button" onClick={() => setAdditionalBonusGroups(groups => [...groups, { id: `bonus-group-${Date.now()}`, name: '', fulfillmentMode: 'preference', triggerMode: 'spend', threshold: 0, thresholdCurrency: 'KRW', quantityStep: 1, quantityAward: 1, eligibleProductIds: [], setSize: 5, reserveSets: 0, membersText: '', preferenceRequired: true, allowAllMembers: true, allowSealed: true, sealedCardVisibility: 'opaque', description: '', imageUrl: '', displayOrder: groups.length + 1, cards: [] }])} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-900">＋新增特典組</button></div>
+                  <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-bold text-amber-950">其他通路／特典組</p><button type="button" onClick={() => { const snapshot = getArtistMemberSnapshot(artistMemberModules, artist); setAdditionalBonusGroups(groups => [...groups, { id: `bonus-group-${Date.now()}`, name: '', fulfillmentMode: 'preference', triggerMode: 'spend', threshold: 0, thresholdCurrency: 'KRW', quantityStep: 1, quantityAward: 1, eligibleProductIds: [], setSize: snapshot.setSize || 1, reserveSets: 0, membersText: snapshot.members.join(', '), preferenceRequired: true, allowAllMembers: true, allowSealed: true, sealedCardVisibility: 'opaque', description: '', imageUrl: '', displayOrder: groups.length + 1, cards: [] }]); }} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-900">＋新增特典組</button></div>
                   {additionalBonusGroups.map((group, index) => {
                     const updateGroup = (updates: Partial<AdditionalBonusGroupDraft>) => setAdditionalBonusGroups(groups => groups.map(item => item.id === group.id ? { ...item, ...updates } : item));
                     const moveGroup = (direction: -1 | 1) => setAdditionalBonusGroups(groups => {
@@ -1208,7 +1228,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                       <div className="grid grid-cols-2 gap-2"><label className="text-[10px] font-semibold text-slate-600">觸發方式<select value={group.triggerMode} onChange={event => updateGroup({ triggerMode: event.target.value as 'spend' | 'quantity' })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2"><option value="spend">依消費金額累計</option><option value="quantity">依指定商品數量</option></select></label><label className="text-[10px] font-semibold text-slate-600">完整一套張數<input type="number" min={1} value={group.setSize} onChange={event => updateGroup({ setSize: Number(event.target.value) || 1 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label></div>
                       <p className="text-[10px] font-semibold text-slate-600">本組指定商品（只能計入本組）</p><div className="grid gap-1 sm:grid-cols-2">{[{ id: primaryProductId, title }, ...additionalProducts].map(item => <label key={item.id} className="flex items-center gap-2 rounded border border-slate-100 px-2 py-1.5 text-[10px] text-slate-700"><input type="checkbox" checked={group.eligibleProductIds.includes(item.id)} onChange={event => updateGroup({ eligibleProductIds: event.target.checked ? [...new Set([...group.eligibleProductIds, item.id])] : group.eligibleProductIds.filter(id => id !== item.id) })} />{item.title.trim() || '未命名商品'}</label>)}</div>
                       {group.triggerMode === 'spend' ? <div className="grid grid-cols-2 gap-2"><label className="text-[10px] font-semibold text-slate-600">門檻幣別<select value={group.thresholdCurrency} onChange={event => updateGroup({ thresholdCurrency: event.target.value as AdditionalBonusGroupDraft['thresholdCurrency'] })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2"><option value="TWD">新台幣</option><option value="KRW">韓幣</option><option value="JPY">日幣</option></select></label><label className="text-[10px] font-semibold text-slate-600">每滿金額<input type="number" min={1} value={group.threshold || ''} onChange={event => updateGroup({ threshold: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label></div> : <div className="grid grid-cols-2 gap-2"><label className="text-[10px] font-semibold text-slate-600">每購買幾件<input type="number" min={1} value={group.quantityStep} onChange={event => updateGroup({ quantityStep: Number(event.target.value) || 1 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label><label className="text-[10px] font-semibold text-slate-600">贈送張數<input type="number" min={1} value={group.quantityAward} onChange={event => updateGroup({ quantityAward: Number(event.target.value) || 1 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label></div>}
-                      <div className="grid grid-cols-2 gap-2"><label className="text-[10px] font-semibold text-slate-600">預留販售套數<input type="number" min={0} value={group.reserveSets} onChange={event => updateGroup({ reserveSets: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label><label className="text-[10px] font-semibold text-slate-600">特典卡成員（逗號分隔）<input value={group.membersText} onChange={event => updateGroup({ membersText: event.target.value })} placeholder="成員1, 成員2..." className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label></div>
+                      <div className="grid gap-2 sm:grid-cols-2"><label className="text-[10px] font-semibold text-slate-600">預留販售套數<input type="number" min={0} value={group.reserveSets} onChange={event => updateGroup({ reserveSets: Number(event.target.value) || 0 })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label><label className="text-[10px] font-semibold text-slate-600">套用成員模組<select value="" onChange={event => { const members = getArtistMembers(artistMemberModules, event.target.value); if (members.length) updateGroup({ membersText: members.join(', '), setSize: members.length }); }} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-2"><option value="">選擇團體名單（目前 {parseMemberOptions(group.membersText).length} 人）</option>{artistMemberModules.map(module => <option key={module.id} value={module.artist}>{module.artist}（{module.members.length} 人）</option>)}</select></label></div><label className="block text-[10px] font-semibold text-slate-600">特典卡成員名單<input value={group.membersText} onChange={event => updateGroup({ membersText: event.target.value })} placeholder="依藝人團體自動帶入成員" className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /><span className="mt-1 block text-[10px] text-slate-500">帶入後可單獨修改；不會回寫成員模組。</span></label>
                       <div className="grid gap-2 sm:grid-cols-2"><label className="text-[10px] font-semibold text-slate-600">特典組說明<textarea value={group.description} onChange={event => updateGroup({ description: event.target.value })} rows={2} maxLength={2000} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" /></label><div className="text-[10px] font-semibold text-slate-600"><span>特典組圖片</span><label className={`mt-1 inline-flex cursor-pointer rounded-lg bg-slate-900 px-2 py-2 text-[10px] font-bold text-white ${isUploadingImages ? 'pointer-events-none opacity-60' : ''}`}>{isUploadingImages ? '上傳中…' : '從資料夾上傳'}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={isUploadingImages} className="sr-only" onChange={event => void handleBonusImageSelected(event, imageUrl => updateGroup({ imageUrl }))} /></label>{group.imageUrl && <img src={group.imageUrl} alt={`${group.name || '特典組'}預覽`} className="mt-2 max-h-28 rounded-lg border object-contain" />}</div></div>
                   <div className="flex flex-wrap gap-3 text-[10px] font-semibold text-slate-600"><label className="flex items-center gap-1"><input type="checkbox" checked={group.preferenceRequired} onChange={event => updateGroup({ preferenceRequired: event.target.checked })} />必須填完整志願</label><label className="flex items-center gap-1"><input type="checkbox" checked={group.allowAllMembers} onChange={event => updateGroup({ allowAllMembers: event.target.checked })} />可選全成員</label><label className="flex items-center gap-1"><input type="checkbox" checked={group.allowSealed} onChange={event => updateGroup({ allowSealed: event.target.checked })} />可選不代拆</label></div>
                   {group.allowSealed && <label className="block text-[10px] font-semibold text-slate-600">不代拆包裝是否看得到卡面<select value={group.sealedCardVisibility} onChange={event => updateGroup({ sealedCardVisibility: event.target.value as 'visible' | 'opaque' })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2"><option value="visible">透明／看得到卡面：依志願分配未拆封卡</option><option value="opaque">不透明／看不到卡面：隨機拿取，不扣拆卡庫存</option></select></label>}
@@ -1255,10 +1275,22 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                       if (updates.purchaseLimit !== undefined || 'purchaseLimit' in updates) setPurchaseLimit(updates.purchaseLimit);
                       if (updates.stockLimit !== undefined || 'stockLimit' in updates) setStockLimit(updates.stockLimit);
                       if (updates.memberStockLimits !== undefined) setMemberStockLimits(updates.memberStockLimits);
-                      if (updates.is_random_item !== undefined) setIsRandomItem(updates.is_random_item);
+                      if (updates.is_random_item !== undefined) {
+                        setIsRandomItem(updates.is_random_item);
+                        if (updates.is_random_item) {
+                          const members = getArtistMembers(artistMemberModules, artist);
+                          if (members.length) { setMemberOptionsText(members.join(', ')); setRandomSetSize(members.length); }
+                        }
+                      }
                       if (updates.set_size !== undefined) setRandomSetSize(updates.set_size);
                       if (updates.bonusCardEligible !== undefined) setPrimaryBonusEligible(updates.bonusCardEligible);
-                      if (updates.canChooseMember !== undefined) setCanChooseMember(updates.canChooseMember);
+                      if (updates.canChooseMember !== undefined) {
+                        setCanChooseMember(updates.canChooseMember);
+                        if (updates.canChooseMember) {
+                          const members = getArtistMembers(artistMemberModules, artist);
+                          if (members.length) setMemberOptionsText(members.join(', '));
+                        }
+                      }
                       if (updates.memberOptionsText !== undefined) setMemberOptionsText(updates.memberOptionsText);
                       if (updates.galleryImages !== undefined) setPrimaryProductImages(updates.galleryImages);
                     } else {
@@ -1284,7 +1316,7 @@ export const AddProductPage: React.FC<AddProductPageProps> = ({
                         <label className="block text-[11px] font-semibold text-slate-600">完整一套數量<input type="number" min={1} step={1} value={item.set_size} onChange={event => updateItem({ set_size: Number(event.target.value) || 1 })} className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-violet-300 focus:outline-violet-500" /><span className="mt-1 block text-[10px] text-slate-400">填入完整套組的成員數；買家可排序志願供代拆參考，但不保證拿到指定成員。</span></label>
                         <label className="block text-[11px] font-semibold text-slate-600">隨機商品志願成員名單 <span className="text-rose-500">*</span><input required type="text" value={item.memberOptionsText} onChange={event => updateItem({ memberOptionsText: event.target.value })} placeholder="輸入成員名稱，以逗號分隔" className="mt-1 w-full px-3 py-2.5 text-sm rounded-xl border border-violet-300 focus:outline-violet-500" /><span className="block mt-1 text-[10px] text-slate-400">名單只供買家填寫代拆志願與後台配貨參考，不會讓買家指定商品成員。</span></label>
                       </>}
-                      {!item.is_random_item && <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={item.canChooseMember} onChange={event => updateItem({ canChooseMember: event.target.checked })} className="rounded text-rose-600 focus:ring-rose-500 w-4 h-4" />這個商品開放選擇團員</label>}
+                      {!item.is_random_item && <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={item.canChooseMember} onChange={event => { const enabled = event.target.checked; const members = getArtistMembers(artistMemberModules, artist); updateItem({ canChooseMember: enabled, ...(enabled && members.length ? { memberOptionsText: members.join(', ') } : {}) }); }} className="rounded text-rose-600 focus:ring-rose-500 w-4 h-4" />這個商品開放選擇團員</label>}
                       {!item.primary && <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                         <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-bold text-slate-700">「{item.title || `商品 ${index + 1}`}」專屬圖片 <span className="text-rose-500">*</span><span className="ml-2 font-normal text-slate-500">拖曳左上角握把排序，第一張為主圖</span></span><label className="cursor-pointer rounded-lg bg-slate-900 px-3 py-2 text-[10px] font-bold text-white">上傳圖片<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple className="sr-only" onChange={event => void handleAdditionalImagesSelected(item.id, event)} /></label></div>
                         {item.galleryImages.length > 0 ? <div className="flex flex-wrap gap-2">{item.galleryImages.map((image, imageIndex) => <div key={`${image}-${imageIndex}`} data-product-image-group={item.id} data-product-image-index={imageIndex} className="group relative h-16 w-16 overflow-hidden rounded-lg border border-slate-200 bg-white cursor-grab active:cursor-grabbing"><img src={getProductThumbnailUrl(image)} alt={`${item.title} 圖片 ${imageIndex + 1}`} draggable={false} loading="lazy" decoding="async" className="h-full w-full object-cover" />{imageIndex === 0 ? <span className="absolute inset-x-0 bottom-0 bg-rose-600/90 py-0.5 text-center text-[8px] font-bold text-white">主圖</span> : <button type="button" onClick={() => updateItem({ galleryImages: [image, ...item.galleryImages.filter((_, idx) => idx !== imageIndex)] })} className="absolute inset-x-0 bottom-0 bg-slate-900/80 py-0.5 text-center text-[8px] font-bold text-white">設為主圖</button>}<button type="button" onClick={event => event.stopPropagation()} onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={event => { event.preventDefault(); event.stopPropagation(); const target = event.currentTarget.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest('[data-product-image-group]') as HTMLElement | null; const toIndex = Number(target?.dataset.productImageIndex); if (target?.dataset.productImageGroup === item.id && Number.isInteger(toIndex)) handleReorderProductImages(item.id, false, imageIndex, toIndex); }} className="absolute left-0.5 top-0.5 rounded-md bg-slate-950/85 p-1.5 text-white shadow touch-none cursor-grab" aria-label={`拖曳第 ${imageIndex + 1} 張圖片排序`} title="按住並拖曳換位"><GripVertical className="h-4 w-4" /></button><button type="button" onClick={() => updateItem({ galleryImages: item.galleryImages.filter((_, idx) => idx !== imageIndex) })} className="absolute right-0.5 top-0.5 rounded bg-black/60 p-0.5 text-white" aria-label={`刪除${item.title}圖片 ${imageIndex + 1}`}><X className="h-3 w-3" /></button></div>)}</div> : <p className="text-[10px] text-slate-500">請上傳屬於此商品的圖片。</p>}

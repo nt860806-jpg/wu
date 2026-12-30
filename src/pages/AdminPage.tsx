@@ -49,6 +49,7 @@ import { getProductListingKey, getProductThumbnailUrl } from '../utils/productIm
 import { getBonusCardChoice, getBonusCardGroupNameLabel, getBonusCardGroups } from '../utils/bonusCards';
 import { formatTaipeiDateTime } from '../utils/dateUtils';
 import { SmartAllocationPanel } from '../components/SmartAllocationPanel';
+import { ArtistMemberModulesPanel } from '../components/ArtistMemberModulesPanel';
 
 interface AdminPageProps {
   products: Product[];
@@ -287,7 +288,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const { groups: artistGroups, activeGroups: activeArtistGroups, loadError: artistGroupsError } = useArtistGroups();
 
   // Main view tab
-  const [activeTab, setActiveTab] = useState<'orders' | 'batches' | 'admins' | 'products' | 'artists' | 'cancellations' | 'members' | 'inquiries' | 'homepageAds' | 'raffles'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'batches' | 'admins' | 'products' | 'artists' | 'memberModules' | 'cancellations' | 'members' | 'inquiries' | 'homepageAds' | 'raffles'>('orders');
   const [productView, setProductView] = useState<'available' | 'offline'>('available');
   const [showCompletedBatches, setShowCompletedBatches] = useState(false);
   const [memberNicknamesByEmail, setMemberNicknamesByEmail] = useState<Record<string, string>>({});
@@ -3127,6 +3128,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('memberModules')}
+              className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-xl transition-all flex items-center gap-2 ${
+                activeTab === 'memberModules' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>成員模組</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('cancellations')}
               className={`px-4 py-2 text-xs sm:text-sm font-bold rounded-xl transition-all flex items-center gap-2 ${
                 activeTab === 'cancellations' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
@@ -4349,6 +4361,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           </div>
         )}
+
+        {activeTab === 'memberModules' && <ArtistMemberModulesPanel email={currentUser?.email} />}
 
         {activeTab === 'cancellations' && (
           <div className="space-y-6">
