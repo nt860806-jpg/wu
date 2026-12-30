@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_ARTIST_MEMBER_MODULES, getArtistMemberSnapshot } from '../src/hooks/useArtistMemberModules';
 
 const expected = new Map<string, string[]>([
-  ['TWICE', ['娜璉', '定延', 'Momo', 'Sana', '志效', 'Mina', '多賢', '彩瑛', '子瑜']],
+  ['TWICE', ['娜', '定', '桃', '紗', '效', '南', '多', '彩', '瑜']],
   ['Stray Kids', ['方燦', 'Lee Know', '彰彬', '鉉辰', 'Han', 'Felix', '昇玟', 'I.N']],
   ['NMIXX', ['海嫄', 'Lily', '薛侖', 'BAE', '智佑', '圭珍']],
   ['ITZY', ['禮志', 'Lia', '留真', '彩領', '有娜']],

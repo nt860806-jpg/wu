@@ -10,7 +10,7 @@ export interface ArtistMemberModule {
 
 // Existing UI spellings are kept where the site already has an established roster.
 export const DEFAULT_ARTIST_MEMBER_MODULES: ArtistMemberModule[] = [
-  { id: 'twice', artist: 'TWICE', members: ['娜璉', '定延', 'Momo', 'Sana', '志效', 'Mina', '多賢', '彩瑛', '子瑜'] },
+  { id: 'twice', artist: 'TWICE', members: ['娜', '定', '桃', '紗', '效', '南', '多', '彩', '瑜'] },
   { id: 'stray-kids', artist: 'Stray Kids', members: ['方燦', 'Lee Know', '彰彬', '鉉辰', 'Han', 'Felix', '昇玟', 'I.N'] },
   { id: 'nmixx', artist: 'NMIXX', members: ['海嫄', 'Lily', '薛侖', 'BAE', '智佑', '圭珍'] },
   { id: 'itzy', artist: 'ITZY', members: ['禮志', 'Lia', '留真', '彩領', '有娜'] },

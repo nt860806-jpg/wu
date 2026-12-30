@@ -35,7 +35,7 @@ grant insert, update, delete on public.artist_member_modules to authenticated;
 
 insert into public.artist_member_modules (id, artist, members)
 values
-  ('twice', 'TWICE', array['娜璉', '定延', 'Momo', 'Sana', '志效', 'Mina', '多賢', '彩瑛', '子瑜']),
+  ('twice', 'TWICE', array['娜', '定', '桃', '紗', '效', '南', '多', '彩', '瑜']),
   ('stray-kids', 'Stray Kids', array['方燦', 'Lee Know', '彰彬', '鉉辰', 'Han', 'Felix', '昇玟', 'I.N']),
   ('nmixx', 'NMIXX', array['海嫄', 'Lily', '薛侖', 'BAE', '智佑', '圭珍']),
   ('itzy', 'ITZY', array['禮志', 'Lia', '留真', '彩領', '有娜']),
