@@ -181,10 +181,10 @@ const getAdminBonusCardSummary = (order: Order) =>
   `官方特典／滿額卡：累計應得 ${order.bonusCardEntitledQuantity ?? 0} 張，${getAdminBonusCardChoiceLabel(order)}`;
 
 const getAdminBonusCardGroupChoiceSummary = (choice: NonNullable<Order['bonusCardGroupChoices']>[string]) =>
-  `官方特典／滿額卡${getBonusCardGroupNameLabel(choice.groupName)}：累計應得 ${choice.entitledQuantity} 張，志願：${choice.memberOrder?.length ? choice.memberOrder.join(' ＞ ') : '尚未填寫'}${choice.mode === 'all_members' ? '・全成員（全本命）' : choice.mode === 'sealed' ? '・不代拆（可排志願）' : ''}${choice.receivedMembers?.length ? `・實際配卡：${choice.receivedMembers.join(' ＞ ')}` : ''}${choice.unassignedQuantity ? `・尚缺 ${choice.unassignedQuantity} 張` : ''}${choice.allocationSource === 'manual' ? '・人工調整' : choice.allocationSource === 'system' ? '・系統分配' : ''}${choice.allocationLockedAt ? '・已鎖定' : ''}${choice.entitlementAnomaly ? `・異常待人工覆核：${choice.entitlementAnomalyReason || '資格快照與配卡不一致'}` : ''}${choice.notes ? `・備註：${choice.notes}` : ''}`;
+  `${choice.groupName || '特典組'}｜本單 +${choice.entitledQuantity}｜${choice.receivedMembers?.length ? `配卡 ${choice.receivedMembers.join('、')}` : `志願 ${choice.memberOrder?.join('>') || '尚未填寫'}`}${choice.mode === 'all_members' ? '｜全成員' : choice.mode === 'sealed' ? '｜不代拆' : ''}`;
 
 const getAdminBonusCardGroupSnapshotSummary = (snapshot: NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]) =>
-  `官方特典／滿額卡${getBonusCardGroupNameLabel(snapshot.groupName)}：累計應得 ${snapshot.newlyEntitledQuantity} 張，志願：尚未填寫・${snapshot.fulfillmentMode === 'fixed' ? '固定贈送' : '隨機贈送'}`;
+  `${snapshot.groupName || '特典組'}｜本單 +${snapshot.newlyEntitledQuantity}｜志願 尚未填寫`;
 
 const R2_IMAGE_MIGRATION_STORAGE_KEY = 'twice-r2-existing-image-migration-v1';
 
@@ -4094,8 +4094,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         const activeBonusGroupIds = new Set(currentBonusGroups.map(bonusGroup => bonusGroup.id));
                         const hasActiveExplicitBonusGroups = currentBonusGroups.some(bonusGroup => !bonusGroup.id.startsWith('legacy-'));
                         const hasActiveLegacyBonusGroup = currentBonusGroups.some(bonusGroup => bonusGroup.id.startsWith('legacy-'));
-                        const activeBonusChoices = Object.entries(order.bonusCardGroupChoices || {}).filter(([groupId]) => activeBonusGroupIds.has(groupId)) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][];
-                        const activeBonusSnapshots = Object.entries(order.bonusCardGroupEntitlementSnapshots || {}).filter(([groupId]) => activeBonusGroupIds.has(groupId) && !activeBonusChoices.some(([choiceGroupId]) => choiceGroupId === groupId)) as [string, NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]][];
+                        const activeBonusChoices = Object.entries(order.bonusCardGroupChoices || {}).filter(([groupId, choice]) => activeBonusGroupIds.has(groupId) && choice.entitledQuantity > 0) as [string, NonNullable<Order['bonusCardGroupChoices']>[string]][];
+                        const activeBonusSnapshots = Object.entries(order.bonusCardGroupEntitlementSnapshots || {}).filter(([groupId, snapshot]) => activeBonusGroupIds.has(groupId) && snapshot.newlyEntitledQuantity > 0 && !activeBonusChoices.some(([choiceGroupId]) => choiceGroupId === groupId)) as [string, NonNullable<Order['bonusCardGroupEntitlementSnapshots']>[string]][];
                         const campaignKey = getCampaignStatusKey(group.artist, group.campaign);
                         const campaignSubtotal = getOrderCampaignSubtotal(group.items);
                         const groupCurrencyTotals = group.items.reduce((totals, item) => {
@@ -4228,12 +4228,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   {isDetailsExpanded ? '收合明細' : `查看全部 ${group.items.length} 項`}
                                 </button>
                               )}
-                              {hasActiveLegacyBonusGroup && !hasActiveExplicitBonusGroups && !activeBonusChoices.length && (order.bonusCardPreference || order.bonusCardMode || order.pobPreference) && campaignGroups.length === 1 && (
+                              {hasActiveLegacyBonusGroup && !hasActiveExplicitBonusGroups && !activeBonusChoices.length && (order.bonusCardEntitledQuantity || 0) > 0 && (order.bonusCardPreference || order.bonusCardMode || order.pobPreference) && campaignGroups.length === 1 && (
                                 <div className={`text-[11px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded mt-1 border border-amber-200 ${isDetailsExpanded || group.items.length <= 2 ? 'whitespace-normal break-words' : 'line-clamp-1'}`}>
                                   {getAdminBonusCardSummary(order)}
                                 </div>
                               )}
-                              {activeBonusChoices.length > 0 && campaignGroups.length === 1 && activeBonusChoices.map(([groupId, choice]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">{getAdminBonusCardGroupChoiceSummary(choice)}</div>)}
+                              {activeBonusChoices.length > 0 && campaignGroups.length === 1 && activeBonusChoices.map(([groupId, choice]) => { const snapshot = order.bonusCardGroupEntitlementSnapshots?.[groupId] || choice.entitlementSnapshot; return <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words"><div>{getAdminBonusCardGroupChoiceSummary(choice)}</div><details className="mt-1 font-normal"><summary className="cursor-pointer">特典紀錄</summary><div className="mt-1 space-y-1">{snapshot && <p>累計金額 {snapshot.cumulativeAmountSnapshot}／累計件數 {snapshot.cumulativeQuantitySnapshot}／累計應得 {snapshot.earnedQuantitySnapshot} 張</p>}<p>原始志願：{choice.memberOrder?.join('>') || '尚未填寫'}</p><ol className="space-y-1">{(choice.allocationHistory || []).map(entry => <li key={entry.id}>{entry.kind === 'manual' ? '人工更正' : '系統分配'}・{new Date(entry.createdAt).toLocaleString('zh-TW')}：{entry.previousMembers.length ? `${entry.previousMembers.join('、')} → ` : ''}{entry.nextMembers.join('、') || '未配到'}</li>)}</ol>{choice.pendingEntitlementReview && <p className="font-bold text-orange-800">待確認：應得 {choice.pendingEntitlementReview.previousEntitledQuantity} → {choice.pendingEntitlementReview.proposedEntitledQuantity} 張</p>}</div></details></div>; })}
                               {activeBonusSnapshots.map(([groupId, snapshot]) => <div key={groupId} className="mt-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 whitespace-normal break-words">{getAdminBonusCardGroupSnapshotSummary(snapshot)}</div>)}
                               {order.notes && groupIndex === 0 && (
                                 <div className={`text-[10px] text-slate-400 italic mt-0.5 ${isDetailsExpanded || group.items.length <= 2 ? 'whitespace-normal break-words' : 'line-clamp-1'}`}>

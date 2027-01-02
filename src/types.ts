@@ -165,6 +165,8 @@ export interface BonusCardGroupChoice {
   memberOrder?: string[];
   notes?: string;
   receivedMembers?: string[];
+  allocationHistory?: BonusCardAllocationHistoryEntry[];
+  pendingEntitlementReview?: BonusCardEntitlementReview;
   unassignedQuantity?: number;
   allocationAt?: string;
   allocationLockedAt?: string;
@@ -177,6 +179,25 @@ export interface BonusCardGroupChoice {
   submittedAt?: string;
   invalidatedAt?: string;
   invalidationReason?: string;
+}
+
+export interface BonusCardEntitlementReview {
+  id: string;
+  createdAt: string;
+  previousEntitledQuantity: number;
+  proposedEntitledQuantity: number;
+  previousReceivedMembers: string[];
+  proposedSnapshot?: BonusCardGroupEntitlementSnapshot;
+  requiresManualReview?: boolean;
+  reason: 'item_cancellation';
+}
+
+export interface BonusCardAllocationHistoryEntry {
+  id: string;
+  kind: 'system' | 'manual';
+  createdAt: string;
+  previousMembers: string[];
+  nextMembers: string[];
 }
 
 /** Immutable order-local copy of the qualification calculation at the trigger order. */
