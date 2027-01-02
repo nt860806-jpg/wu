@@ -5,6 +5,9 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    define: {
+      __VERCEL_ENV__: JSON.stringify(process.env.VERCEL_ENV || ''),
+    },
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

@@ -68,10 +68,10 @@ class PageErrorBoundary extends React.Component<React.PropsWithChildren, { hasEr
 }
 import { supabase, ADMIN_EMAILS, isProductAvailable } from './lib/supabase';
 import { getOrderCampaignStatus, groupOrderItemsByCampaign, isPaymentConfirmedByOrderStatus, normalizeOrderPaymentStatus, withAllCampaignStatuses, withCampaignStatus, isOrderInPaymentVerification, isOrderAwaitingPayment } from './utils/orderUtils';
-import { BonusCardChoice, formatBonusCardChoice } from './utils/bonusCards';
+import { BonusCardChoice, formatBonusCardChoice, getBonusCardGroups } from './utils/bonusCards';
+import { appendBonusEntitlementReversal, recalculateBonusEntitlementsAfterItemCancellation } from './utils/bonusEntitlements';
 import { getTopSellingProductIds } from './utils/productPopularity';
 import { sortProductListingItems } from './utils/productImages';
-import { appendBonusEntitlementReversal } from './utils/bonusEntitlements';
 
 const cleanBatchTopicName = (value: string) => value.trim().replace(/\s*(?:（免二補）|\(免二補\))\s*$/i, '').trim();
 const normalizeBatchTopicName = (value: string) => cleanBatchTopicName(value).toLowerCase();
@@ -488,7 +488,7 @@ export default function App() {
 
   useEffect(() => {
     const loadProducts = async () => {
-      const { data, error } = await supabase.from('products').select('id,data,unpublish_at,archived,deduct_shipping_to_second_payment');
+      const { data, error } = await supabase.rpc('get_product_catalog');
       if (error || !data) return;
       setProducts(sortProductsByCreationOrder(data.map(row => ({ ...row.data, id: row.id, unpublishAt: row.unpublish_at, archived: row.archived, deductShippingToSecondPayment: row.deduct_shipping_to_second_payment ?? row.data.deductShippingToSecondPayment ?? false }) as Product)));
     };
@@ -1121,29 +1121,47 @@ export default function App() {
     }
     let updatedOrder = normalizeOrderPaymentStatus(result.order_data);
     const previousOrder = orders.find(order => order.id === orderId);
-    if (previousOrder?.bonusCardGroupEntitlementSnapshots) {
-      updatedOrder = appendBonusEntitlementReversal({ ...previousOrder, ...updatedOrder, bonusCardGroupEntitlementSnapshots: previousOrder.bonusCardGroupEntitlementSnapshots, bonusCardGroupChoices: previousOrder.bonusCardGroupChoices }, 'quantity_changed');
-      const { error: reversalError } = await supabase.from('orders').update({ data: updatedOrder, updated_at: new Date().toISOString() }).eq('id', orderId);
-      if (reversalError) {
-        window.alert(`品項已取消，但特典沖銷紀錄未儲存：${reversalError.message}。請先重新整理並重新執行分配。`);
-        return null;
+    if (previousOrder) {
+      updatedOrder = { ...previousOrder, ...updatedOrder };
+      const campaignScopes = new Map<string, { artist: string; campaign: string }>();
+      [...previousOrder.items, ...updatedOrder.items].forEach(line => campaignScopes.set(`${line.artist}::${line.campaign}`, { artist: line.artist, campaign: line.campaign }));
+      const activeGroups = [...campaignScopes.values()].flatMap(scope => getBonusCardGroups(products, scope.artist, scope.campaign).map(group => ({ ...scope, group })));
+      const proposedOrders = orders.map(order => order.id === orderId ? updatedOrder : order);
+      const recalculation = recalculateBonusEntitlementsAfterItemCancellation(orders, proposedOrders, activeGroups);
+      const updatedById = new Map(recalculation.orders.map(order => [order.id, order]));
+      const now = new Date().toISOString();
+
+      // Whole-order cancellation releases its allocations. Partial cancellation never
+      // changes allocated cards or stock until the administrator confirms a review.
+      if (updatedOrder.orderStatus === 'cancelled') {
+        for (const { group } of activeGroups) {
+          const allocationProduct = products.find(product => product.bonusCardGroups?.some(entry => entry.id === group.id));
+          const allocationGroup = allocationProduct?.bonusCardGroups?.find(entry => entry.id === group.id);
+          const allocation = allocationGroup?.allocation;
+          const allocationEntry = allocation && (Object.entries(allocation.buyers) as [string, SavedBonusAllocationBuyer][]).find(([key, buyer]) => key === orderId || buyer.orderId === orderId);
+          if (!allocationProduct || !allocationGroup || !allocation || !allocationEntry || allocationEntry[1].invalidatedAt) continue;
+          const [allocationKey, buyer] = allocationEntry;
+          const remaining = { ...allocation.remaining };
+          (buyer.received || []).forEach(member => { remaining[member] = (remaining[member] || 0) + 1; });
+          const updatedAllocation = { ...allocation, buyers: { ...allocation.buyers, [allocationKey]: { ...buyer, received: [], invalidatedAt: now, invalidationReason: 'cancelled' } }, remaining, accounting: allocation.accounting ? { ...allocation.accounting, invalidated: allocation.accounting.invalidated + (buyer.entitledQuota ?? buyer.quota) } : undefined };
+          const saved = await handleUpdateProduct({ ...allocationProduct, bonusCardGroups: allocationProduct.bonusCardGroups?.map(entry => entry.id === group.id ? { ...entry, allocation: updatedAllocation, updatedAt: now } : entry) });
+          if (!saved) window.alert(`訂單已取消，但「${group.name}」庫存釋回未同步；請檢查此特典組庫存。`);
+        }
       }
-      for (const [groupId, choice] of Object.entries(updatedOrder.bonusCardGroupChoices || {})) {
-        const allocationProduct = products.find(product => product.bonusCardGroups?.some(group => group.id === groupId));
-        const bonusGroup = allocationProduct?.bonusCardGroups?.find(group => group.id === groupId);
-        const allocation = bonusGroup?.allocation;
-        const allocationEntry = allocation && (Object.entries(allocation.buyers) as [string, SavedBonusAllocationBuyer][]).find(([key, buyer]) => key === orderId || buyer.orderId === orderId);
-        if (!allocationProduct || !bonusGroup || !allocation || !allocationEntry || allocationEntry[1].invalidatedAt) continue;
-        const [allocationKey, buyer] = allocationEntry;
-        const remaining = { ...allocation.remaining };
-        (buyer.received || []).forEach(member => { remaining[member] = (remaining[member] || 0) + 1; });
-        const invalidatedAt = new Date().toISOString();
-        const updatedAllocation = { ...allocation, buyers: { ...allocation.buyers, [allocationKey]: { ...buyer, received: [], invalidatedAt, invalidationReason: 'quantity_changed' } }, remaining, accounting: allocation.accounting ? { ...allocation.accounting, invalidated: allocation.accounting.invalidated + (buyer.entitledQuota ?? buyer.quota) } : undefined };
-        const saved = await handleUpdateProduct({ ...allocationProduct, bonusCardGroups: allocationProduct.bonusCardGroups?.map(group => group.id === groupId ? { ...group, allocation: updatedAllocation, updatedAt: invalidatedAt } : group) });
-        if (!saved) window.alert(`品項已取消，但「${choice.groupName || '特典組'}」庫存釋回未同步；請重新執行分配。`);
-      }
+      const writes = await Promise.all(recalculation.changedOrderIds.map(async changedId => {
+        const candidate = updatedById.get(changedId);
+        if (!candidate) return { id: changedId, error: null };
+        const { error: saveError } = await supabase.from('orders').update({ data: candidate, cancellation_status: candidate.cancellationStatus || 'none', updated_at: now }).eq('id', changedId);
+        return { id: changedId, error: saveError };
+      }));
+      const failed = writes.filter(write => write.error);
+      setOrders(recalculation.orders);
+      if (failed.length) window.alert(`品項取消已完成，但 ${failed.length} 筆特典累計紀錄未儲存，請重新整理並檢查。`);
+      else if (recalculation.pendingReviewOrderIds.length || recalculation.frozenReviewOrderIds.length) window.alert(`累計已重算。${recalculation.pendingReviewOrderIds.length ? `${recalculation.pendingReviewOrderIds.length} 筆已配卡訂單等待你確認差異。` : ''}${recalculation.frozenReviewOrderIds.length ? `${recalculation.frozenReviewOrderIds.length} 筆已凍結訂單標記為人工處理。` : ''}`);
+      updatedOrder = updatedById.get(orderId) || updatedOrder;
+    } else {
+      setOrders(previous => previous.map(order => order.id === orderId ? updatedOrder : order));
     }
-    setOrders(previous => previous.map(order => order.id === orderId ? updatedOrder : order));
     const { data: walletRows, error: walletError } = await supabase
       .from('wallet_transactions')
       .select('id,owner_email,order_id,amount,transaction_type,description,created_at')

@@ -1,10 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
+import { readSupabaseConfiguration } from './supabaseConfig';
 
-// This is the public (anon) key. Row-level security protects team data.
-export const supabase = createClient(
-  'https://tiyiunqlakedwusawmag.supabase.co',
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRpeWl1bnFsYWtlZHd1c2F3bWFnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAxNDM0MDAsImV4cCI6MjEwNTcxOTQwMH0.9-eGzENNL_JdSnwd2QpPvFdRAt31yjbSMsuTSMu3_8Q",
-);
+const { config, error } = readSupabaseConfiguration(import.meta.env, __VERCEL_ENV__);
+if (!config) throw new Error(error || 'Supabase 設定錯誤。');
+
+export const SUPABASE_URL = config.url;
+export const supabase = createClient(config.url, config.anonKey);
 
 export const ADMIN_EMAILS = ['asd0578236@gmail.com', 'nt860806@gmail.com'];
 

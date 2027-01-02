@@ -1,13 +1,18 @@
 import { BonusCardGroup, BonusCardGroupEntitlementSnapshot, Order, OrderItem } from '../types';
 import { getCampaignStatusKey } from './orderUtils';
 
-const CONFIRMED_STATUSES = new Set<Order['orderStatus']>([
+/** Explicit allowlist: only created, non-void orders participate. Payment reconciliation
+ * is an accounting workflow and must not change qualification order or totals. */
+export const BONUS_COUNTING_ORDER_STATUSES = new Set<Order['orderStatus']>([
+  'order_created', 'pending_payment', 'payment_verifying', 'paid_verifying',
   'procuring', 'ordered', 'shipped_kr', 'warehouse', 'flight_transit',
   'taiwan_customs_sorting', 'taiwan_sorting_completed', 'domestic_shipping',
   'shipment_completed', 'completed', 'confirmed', 'purchased_official',
   'international_transit', 'domestic_sorting', 'shipped',
 ]);
-const TERMINAL_CANCELLATIONS = new Set(['cancelled_unpaid', 'wallet_credited', 'refund_completed']);
+export const BONUS_EXCLUDED_CANCELLATION_STATES = new Set<NonNullable<Order['cancellationStatus']>>([
+  'cancelled_unpaid', 'awaiting_choice', 'wallet_credited', 'refund_contact_requested', 'refund_completed',
+]);
 
 export const getBonusBuyerIdentity = (order: Order) =>
   order.email?.trim().toLocaleLowerCase() || order.phone.replace(/\D/g, '') || order.id;
@@ -22,13 +27,12 @@ export const getBonusCardAllocationMode = (choiceMode: 'preference' | 'all_membe
 
 export const isBonusOrderEligible = (order: Order, artist: string, campaign: string) => {
   const campaignStatus = order.campaignStatuses?.[getCampaignStatusKey(artist, campaign)] || order.orderStatus;
-  const paymentConfirmed = order.paymentStatus === 'paid'
-    || ((order.paymentChoice === 'cash_on_delivery' || order.paymentMethod === 'cash_on_delivery') && CONFIRMED_STATUSES.has(campaignStatus));
-  return CONFIRMED_STATUSES.has(campaignStatus)
-    && paymentConfirmed
-    && campaignStatus !== 'cancelled'
-    && order.orderStatus !== 'cancelled'
-    && !TERMINAL_CANCELLATIONS.has(order.cancellationStatus || 'none');
+  return BONUS_COUNTING_ORDER_STATUSES.has(campaignStatus)
+    && BONUS_COUNTING_ORDER_STATUSES.has(order.orderStatus)
+    // Per-item cancellation states live under cancelledItems and do not void the
+    // remaining lines. Top-level cancellation state only excludes the order once
+    // its whole campaign/order has been cancelled (normally orderStatus=cancelled).
+    && (!BONUS_EXCLUDED_CANCELLATION_STATES.has(order.cancellationStatus || 'none') || order.items.length > 0);
 };
 
 export const getEligibleBonusItems = (order: Order, group: BonusCardGroup, artist: string, campaign: string) =>
@@ -47,6 +51,22 @@ export interface BonusEntitlementEvent {
   earnedQuantitySnapshot: number;
   newlyEntitledQuantity: number;
   snapshot: BonusCardGroupEntitlementSnapshot;
+}
+
+export interface BonusEntitlementDelta {
+  orderId: string;
+  previous?: BonusEntitlementEvent;
+  proposed?: BonusEntitlementEvent;
+  previousNewlyEntitledQuantity: number;
+  proposedNewlyEntitledQuantity: number;
+  changed: boolean;
+}
+
+export interface BonusCancellationRecalculation {
+  orders: Order[];
+  changedOrderIds: string[];
+  pendingReviewOrderIds: string[];
+  frozenReviewOrderIds: string[];
 }
 
 const qualifyingValue = (items: OrderItem[], group: BonusCardGroup) => {
@@ -99,7 +119,13 @@ export const calculateBonusEntitlementEvents = (
     const newlyEntitled = snapshotInputsMatch ? saved.newlyEntitledQuantity : Math.max(0, earnedAtCurrent - previous.earned);
     const earnedTotal = snapshotInputsMatch ? saved.earnedQuantitySnapshot : previous.earned + newlyEntitled;
     const eventSnapshot: BonusCardGroupEntitlementSnapshot = snapshotInputsMatch ? saved : {
-      eventId: savedWasReversed ? `${order.id}:${group.id}:earned:${Date.now()}` : `${order.id}:${group.id}:earned`,
+      eventId: (() => {
+        if (saved && snapshotInputsMatch) return saved.eventId;
+        const reversalCount = order.bonusCardGroupEntitlementReversals?.filter(reversal => reversal.groupId === group.id).length || 0;
+        const savedRevision = Number(saved?.eventId.match(/:earned:(\d+)$/)?.[1] || 0);
+        const revision = saved ? Math.max(reversalCount + 1, savedRevision + 1, 2) : 1;
+        return `${order.id}:${group.id}:earned:${revision}`;
+      })(),
       groupId: group.id,
       groupName: group.name,
       fulfillmentMode: group.fulfillmentMode ?? 'preference',
@@ -124,6 +150,95 @@ export const calculateBonusEntitlementEvents = (
     state.set(buyerId, { amount: cumulativeAmount, quantity: cumulativeQuantity, earned: earnedTotal });
   });
   return events;
+};
+
+export const calculateBonusEntitlementDeltas = (
+  previousOrders: Order[], proposedOrders: Order[], group: BonusCardGroup, artist: string, campaign: string,
+): BonusEntitlementDelta[] => {
+  const previousEvents = calculateBonusEntitlementEvents(previousOrders, group, artist, campaign);
+  const proposedEvents = calculateBonusEntitlementEvents(proposedOrders, group, artist, campaign);
+  const previousById = new Map(previousEvents.map(event => [event.orderId, event]));
+  const proposedById = new Map(proposedEvents.map(event => [event.orderId, event]));
+  return [...new Set([...previousById.keys(), ...proposedById.keys()])].map(orderId => {
+    const previous = previousById.get(orderId);
+    const proposed = proposedById.get(orderId);
+    const previousNewlyEntitledQuantity = previous?.newlyEntitledQuantity || 0;
+    const proposedNewlyEntitledQuantity = proposed?.newlyEntitledQuantity || 0;
+    return { orderId, previous, proposed, previousNewlyEntitledQuantity, proposedNewlyEntitledQuantity,
+      changed: previousNewlyEntitledQuantity !== proposedNewlyEntitledQuantity };
+  });
+};
+
+/** Apply a read-only proposed item cancellation to each order's entitlement record.
+ * Allocated cards are kept visible until an administrator confirms the proposed change. */
+export const recalculateBonusEntitlementsAfterItemCancellation = (
+  previousOrders: Order[], proposedOrders: Order[], groups: Array<{ group: BonusCardGroup; artist: string; campaign: string }>, now = new Date().toISOString(),
+): BonusCancellationRecalculation => {
+  const nextById = new Map(proposedOrders.map(order => [order.id, order]));
+  const changedOrderIds = new Set<string>();
+  const pendingReviewOrderIds = new Set<string>();
+  const frozenReviewOrderIds = new Set<string>();
+  for (const { group, artist, campaign } of groups) {
+    const deltas = calculateBonusEntitlementDeltas(previousOrders, proposedOrders, group, artist, campaign);
+    for (const delta of deltas) {
+      const target = nextById.get(delta.orderId);
+      if (!target) continue;
+      const oldSnapshot = target.bonusCardGroupEntitlementSnapshots?.[group.id];
+      const nextEvent = delta.proposed;
+      const oldChoice = target.bonusCardGroupChoices?.[group.id];
+      const allocationBuyer = group.allocation?.buyers?.[target.id]
+        || Object.values(group.allocation?.buyers || {}).find(buyer => buyer.orderId === target.id);
+      const oldReceived = oldChoice?.receivedMembers?.length ? oldChoice.receivedMembers : allocationBuyer?.received || [];
+      const isAllocated = Boolean(oldChoice?.allocationAt || oldReceived.length || allocationBuyer?.received.length);
+      const frozenStatus = target.campaignStatuses?.[getCampaignStatusKey(artist, campaign)] || target.orderStatus;
+      const frozen = Boolean(oldChoice?.allocationLockedAt || allocationBuyer?.lockedAt || group.allocation?.lockedAt || ['taiwan_sorting_completed', 'domestic_shipping', 'shipment_completed', 'completed'].includes(frozenStatus));
+      const snapshotChanged = JSON.stringify(oldSnapshot || null) !== JSON.stringify(nextEvent?.snapshot || null);
+      const quantityChanged = delta.previousNewlyEntitledQuantity !== delta.proposedNewlyEntitledQuantity;
+      let reversals = target.bonusCardGroupEntitlementReversals || [];
+      if (oldSnapshot && snapshotChanged) {
+        const reversalId = `${oldSnapshot.eventId}:reversal`;
+        if (!reversals.some(reversal => reversal.eventId === reversalId)) reversals = [...reversals, {
+          eventId: reversalId, groupId: group.id, sourceOrderId: target.id,
+          reversedEntitlementQuantity: oldSnapshot.newlyEntitledQuantity,
+          reversedAmount: oldSnapshot.eligibleAmount, reversedEligibleQuantity: oldSnapshot.eligibleQuantity,
+          reason: target.orderStatus === 'cancelled' ? 'cancelled' : 'quantity_changed', createdAt: now,
+        }];
+      }
+      const snapshots = { ...(target.bonusCardGroupEntitlementSnapshots || {}) };
+      if (nextEvent) snapshots[group.id] = nextEvent.snapshot;
+      else delete snapshots[group.id];
+      let choices = target.bonusCardGroupChoices || {};
+      if (oldChoice || quantityChanged) {
+        if (!nextEvent && target.orderStatus === 'cancelled' && oldChoice) {
+          choices = { ...choices, [group.id]: { ...oldChoice, receivedMembers: [], unassignedQuantity: 0, invalidatedAt: now, invalidationReason: 'cancelled', entitlementAnomaly: false, entitlementAnomalyReason: undefined } };
+        } else if (quantityChanged && isAllocated) {
+          const pendingEntitlementReview = {
+            id: `item-cancel:${group.id}:${target.id}:${nextEvent?.snapshot.eventId || 'removed'}`,
+            createdAt: now,
+            previousEntitledQuantity: oldChoice?.entitledQuantity ?? delta.previousNewlyEntitledQuantity,
+            proposedEntitledQuantity: delta.proposedNewlyEntitledQuantity,
+            previousReceivedMembers: [...oldReceived],
+            proposedSnapshot: nextEvent?.snapshot,
+            requiresManualReview: frozen,
+            reason: 'item_cancellation' as const,
+          };
+          const preservedChoice = oldChoice || { groupName: group.name, artist, campaign, entitledQuantity: allocationBuyer?.entitledQuota ?? allocationBuyer?.quota ?? delta.previousNewlyEntitledQuantity, mode: allocationBuyer?.mode || 'preference' as const, memberOrder: allocationBuyer?.memberOrder || [], receivedMembers: [...oldReceived], allocationAt: allocationBuyer?.lockedAt || group.allocation?.createdAt };
+          choices = { ...choices, [group.id]: { ...preservedChoice, pendingEntitlementReview, entitlementAnomaly: true, entitlementAnomalyReason: frozen ? '已理貨／配送／出貨或鎖定；請人工處理特典調整。' : '品項取消後特典張數改變，等待管理員確認調整。' } };
+          (frozen ? frozenReviewOrderIds : pendingReviewOrderIds).add(target.id);
+        } else if (!isAllocated) {
+          choices = { ...choices, [group.id]: { ...(oldChoice || { groupName: group.name, artist, campaign, mode: 'preference' as const, memberOrder: [] }), entitledQuantity: delta.proposedNewlyEntitledQuantity, accumulatedEntitledQuantity: nextEvent?.earnedQuantitySnapshot || 0, entitlementSnapshot: nextEvent?.snapshot, pendingEntitlementReview: undefined, entitlementAnomaly: false, entitlementAnomalyReason: undefined } };
+        }
+      }
+      if (snapshotChanged || quantityChanged || (!nextEvent && target.orderStatus === 'cancelled' && Boolean(oldChoice))) changedOrderIds.add(target.id);
+      nextById.set(target.id, {
+        ...target,
+        bonusCardGroupEntitlementSnapshots: snapshots,
+        bonusCardGroupEntitlementReversals: reversals,
+        bonusCardGroupChoices: choices,
+      });
+    }
+  }
+  return { orders: proposedOrders.map(order => nextById.get(order.id) || order), changedOrderIds: [...changedOrderIds], pendingReviewOrderIds: [...pendingReviewOrderIds], frozenReviewOrderIds: [...frozenReviewOrderIds] };
 };
 
 export const appendBonusEntitlementReversal = (

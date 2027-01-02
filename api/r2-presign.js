@@ -1,11 +1,10 @@
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-const SUPABASE_URL = 'https://tiyiunqlakedwusawmag.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRpeWl1bnFsYWtlZHd1c2F3bWFnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAxNDM0MDAsImV4cCI6MjEwNTcxOTQwMH0.9-eGzENNL_JdSnwd2QpPvFdRAt31yjbSMsuTSMu3_8Q';
 const ADMIN_EMAILS = new Set(['asd0578236@gmail.com', 'nt860806@gmail.com']);
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const PRODUCTION_SUPABASE_URL = 'https://tiyiunqlakedwusawmag.supabase.co';
 
 function getR2Client() {
   const { R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY } = process.env;
@@ -30,11 +29,24 @@ function isOwnAvatarKey(key, userId) {
 }
 
 async function getAuthenticatedUser(req) {
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
+  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+  if (!supabaseUrl || !supabaseAnonKey) throw new Error('Supabase server environment is not configured.');
+  if (process.env.VERCEL_ENV === 'preview' && (process.env.VITE_DEPLOY_ENV !== 'preview'
+    || supabaseUrl === PRODUCTION_SUPABASE_URL
+    || supabaseUrl !== process.env.VITE_SUPABASE_URL?.replace(/\/+$/, ''))) {
+    throw new Error('Preview Supabase environment is unsafe or inconsistent.');
+  }
+  if (process.env.VERCEL_ENV === 'production' && (process.env.VITE_DEPLOY_ENV !== 'production'
+    || supabaseUrl !== PRODUCTION_SUPABASE_URL
+    || supabaseUrl !== process.env.VITE_SUPABASE_URL?.replace(/\/+$/, ''))) {
+    throw new Error('Production Supabase environment is unsafe or inconsistent.');
+  }
   const authorization = req.headers.authorization || '';
   const accessToken = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!accessToken) return null;
-  const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-    headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${accessToken}` },
+  const response = await fetch(`${supabaseUrl}/auth/v1/user`, {
+    headers: { apikey: supabaseAnonKey, Authorization: `Bearer ${accessToken}` },
   });
   if (!response.ok) return null;
   return response.json();
@@ -77,6 +89,9 @@ export default async function handler(req, res) {
     return res.status(200).json({ uploadUrl, publicUrl });
   } catch (error) {
     console.error('R2 image signing failed', error);
+    if (error?.message === 'Supabase server environment is not configured.') {
+      return res.status(503).json({ error: '圖片服務的 Supabase 環境尚未設定。' });
+    }
     return res.status(500).json({ error: '圖片服務暫時無法使用。' });
   }
 }
