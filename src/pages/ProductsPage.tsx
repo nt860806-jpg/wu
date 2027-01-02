@@ -14,6 +14,7 @@ import { PageHeader } from '../components/PageHeader';
 import { isProductAvailable, supabase } from '../lib/supabase';
 import { useArtistGroups } from '../hooks/useArtistGroups';
 import { getBonusCardGroups } from '../utils/bonusCards';
+import { sortMembersForArtist } from '../utils/memberOrdering';
 import { getProductImageForSelection, getProductImagesForSelection, getProductListingCover, getProductListingGallery, getProductListingKey, getProductThumbnailUrl, sortProductListingItems } from '../utils/productImages';
 
 const startGallerySwipe = (event: React.TouchEvent<HTMLElement>) => {
@@ -797,7 +798,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({
                               {checked && !item.is_random_item && item.memberOptions && item.memberOptions.length > 0 && <div className="mt-2 space-y-2">
                                 <p className="text-[10px] font-semibold text-slate-600">選擇成員／尺寸（可複選）</p>
                                 <div className="grid grid-cols-1 gap-2">
-                                  {item.memberOptions.map(member => {
+                                  {sortMembersForArtist(item.artist, item.memberOptions).map(member => {
                                     const isMemberSelected = selectedMembers.includes(member);
                                     const memberRemaining = remainingForSelection(item, member);
                                     const canAddMember = maxListingQuantityFor(item, member) > 0;

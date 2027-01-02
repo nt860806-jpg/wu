@@ -49,6 +49,7 @@ import { getProductListingKey, getProductThumbnailUrl } from '../utils/productIm
 import { getBonusCardChoice, getBonusCardGroupNameLabel, getBonusCardGroups } from '../utils/bonusCards';
 import { formatTaipeiDateTime } from '../utils/dateUtils';
 import { SmartAllocationPanel } from '../components/SmartAllocationPanel';
+import { sortMembersForArtist } from '../utils/memberOrdering';
 import { ArtistMemberModulesPanel } from '../components/ArtistMemberModulesPanel';
 
 interface AdminPageProps {
@@ -2471,8 +2472,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       batchItemBreakdown[groupKey].memberCounts[mem] = (batchItemBreakdown[groupKey].memberCounts[mem] || 0) + item.quantity;
     });
   });
-  const memberDisplayOrder = ['娜璉', '定延', 'Momo', 'Sana', '志效', 'Mina', '多賢', '彩瑛', '子瑜'];
-  const memberRank = new Map(memberDisplayOrder.map((member, index) => [member.toLocaleLowerCase(), index]));
   const batchItemBreakdownItems = Object.values(batchItemBreakdown).sort((a, b) => {
     const artistOrder = a.artist.localeCompare(b.artist, 'zh-Hant');
     if (artistOrder) return artistOrder;
@@ -3871,13 +3870,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         </div>
                         <h5 className="text-xs font-bold text-slate-800 line-clamp-1">{item.title}</h5>
                         <div className="text-[10px] text-slate-500 font-mono flex flex-wrap gap-1">
-                          {Object.entries(item.memberCounts).sort(([memberA], [memberB]) => {
-                            const rankA = memberRank.get(memberA.toLocaleLowerCase()) ?? Number.MAX_SAFE_INTEGER;
-                            const rankB = memberRank.get(memberB.toLocaleLowerCase()) ?? Number.MAX_SAFE_INTEGER;
-                            return rankA - rankB || memberA.localeCompare(memberB, 'zh-Hant');
-                          }).map(([mem, cnt]) => (
+                          {sortMembersForArtist(item.artist, Object.keys(item.memberCounts)).map(mem => (
                             <span key={mem} className="bg-slate-100 px-1.5 py-0.2 rounded">
-                              {mem}: {cnt}
+                              {mem}: {item.memberCounts[mem]}
                             </span>
                           ))}
                         </div>
@@ -5483,7 +5478,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-rose-400"
                 >
                   <option value={currentMember} disabled>{currentMember || '通版'}（目前）</option>
-                  {memberOptions.filter(member => member !== currentMember).map(member => <option key={member} value={member}>{member}</option>)}
+                  {sortMembersForArtist(product?.artist, memberOptions).filter(member => member !== currentMember).map(member => <option key={member} value={member}>{member}</option>)}
                 </select>
                 <p className="text-[11px] leading-relaxed text-slate-500">只可更改成同一商品的其他成員款式；商品與數量不變。理貨完畢後不能再更改。</p>
                 {memberOptions.filter(member => member !== currentMember).length === 0 && <p className="text-xs font-semibold text-amber-700">此商品沒有其他可選成員款式。</p>}

@@ -7,6 +7,7 @@ import { getProductImageForSelection, getProductThumbnailUrl } from '../utils/pr
 import { isProductAvailable } from '../lib/supabase';
 import { BonusCardMode, formatBonusCardChoice, getBonusCardChoice, getBonusCardGroups } from '../utils/bonusCards';
 import { calculateBonusEntitlementEvents, hasCompleteBonusCardRanking, isBonusOrderEligible } from '../utils/bonusEntitlements';
+import { sortMembersForArtist } from '../utils/memberOrdering';
 
 const SHIPPING_ENHANCEMENT_OPTIONS = [
   { value: 'none', label: '不需加購', fee: 0 },
@@ -496,7 +497,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             {item.randomOpenChoice === 'open' && <>
                               <p className="text-[10px] text-slate-600">請按順序選滿 {item.product.set_size || item.product.memberOptions?.length || 0} 位成員，不可重複。</p>
                               <div className="grid grid-cols-3 gap-1.5">
-                                {(item.product.memberOptions || []).map(member => {
+                                {sortMembersForArtist(item.product.artist, item.product.memberOptions || []).map(member => {
                                   const rank = (item.randomPreferenceOrder || []).indexOf(member);
                                   const selected = rank >= 0;
                                   return <button key={member} type="button" onClick={() => {
@@ -746,7 +747,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <p className="text-[10px] text-amber-900/80">{mode === 'sealed' ? `保留原包裝不拆；仍請排滿 ${config.members.length} 位成員。${config.sealedCardVisibility === 'visible' ? '透明包裝會依順位分配卡面。' : '不透明包裝隨機拿取、不扣拆卡庫存。'}` : `請依志願順序排列全部 ${config.members.length} 位成員（不可重複）。`}</p>
                     {config.members.length !== config.setSize && <p className="text-[10px] font-bold text-rose-600">團務設定的成員數與整套張數不一致，請聯絡團長修正。</p>}
                     <div className="grid grid-cols-3 gap-1.5">
-                      {config.members.map(member => {
+                      {sortMembersForArtist(config.artist, config.members).map(member => {
                         const index = current.indexOf(member);
                         const selected = index >= 0;
                         const card = config.cards.find(item => item.member === member);
